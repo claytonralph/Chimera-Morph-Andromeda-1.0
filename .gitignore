@@ -1,0 +1,36 @@
+# Generated output and local build artefacts
+/bin/
+/dist/
+/build/
+/out/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.prof
+coverage.out
+
+# Local toolchains and caches
+/.cache/
+/.go-cache/
+/.gomodcache/
+/toolchains/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+/secrets/
+/local/
+*.log
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
