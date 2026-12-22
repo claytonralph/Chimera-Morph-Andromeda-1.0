@@ -1,0 +1,8 @@
+{
+  "format": "chimera-windows-network-v1",
+  "tunnel": "Chimera",
+  "physical": "Ethernet",
+  "tunnel_ipv4": "10.88.0.2/32",
+  "tunnel_ipv6": "fd88::2/128",
+  "dns": ["10.88.0.1"]
+}

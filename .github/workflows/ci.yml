@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Project Chimera continuous integration. Every job runs tools/ci/check.sh,
+# the same script developers run locally.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+  GOPROXY: https://proxy.golang.org
+  GOSUMDB: sum.golang.org
+  STATICCHECK_VERSION: 2026.2.2
+
+jobs:
+  linux:
+    name: Linux (quality, release integrity, native platform)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          check-latest: false
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - name: Prepare the verified AmneziaWG and quic-go modules
+        run: |
+          go mod download all
+          python3 -B tools/prepare_awg.py
+          python3 -B tools/prepare_quic.py
+      - name: Verify published release asset integrity
+        run: |
+          (cd Releases/v1.0.0 && sha256sum --check REPOSITORY-SHA256SUMS)
+          python3 -B Releases/v1.0.0/restore-release-assets.py "$RUNNER_TEMP/chimera-r24-verified-assets"
+      - name: Install staticcheck
+        run: GOWORK=off GOFLAGS= go install honnef.co/go/tools/cmd/staticcheck@"$STATICCHECK_VERSION"
+      - name: Quality gate
+        run: tools/ci/check.sh format vet staticcheck test ui tools setup
+      - name: Native Linux network ownership and gateway policy
+        run: |
+          if ! command -v ip >/dev/null || ! command -v nft >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y iproute2 nftables
+          fi
+          tools/ci/native-linux.sh
+
+  windows:
+    name: Windows (vet, tests)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CGO_ENABLED: '0'
+      PYTHON: python
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          check-latest: false
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - name: Prepare the verified AmneziaWG and quic-go modules
+        run: |
+          go mod download all
+          python -B tools/prepare_awg.py
+          python -B tools/prepare_quic.py
+      - name: Quality gate
+        run: tools/ci/check.sh vet test ui
+      - name: Build and verify Windows installer packages
+        run: |
+          for arch in amd64 arm64; do
+            tools/ci/package-app.sh dist windows "$arch"
+          done
+      - name: Verify native PowerShell package checks
+        shell: pwsh
+        run: |
+          foreach ($arch in @('amd64', 'arm64')) {
+            $installer = "dist/chimera-1.0.0-windows-$arch/Install-Chimera.ps1"
+            & $installer -CheckPackage -ExpectedArchitecture $arch
+            # The installer also validates the executable's PE machine field.
+            if (-not (Test-Path "dist/chimera-1.0.0-windows-$arch/chimera.exe")) { throw "missing $arch binary" }
+          }
+      - name: PowerShell scripts parse
+        shell: pwsh
+        run: |
+          $failed = 0
+          Get-ChildItem -Path . -Recurse -File -Filter *.ps1 | ForEach-Object {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors) | Out-Null
+            foreach ($e in $errors) { $failed++; Write-Host "$($_.FullName):$($e.Extent.StartLineNumber): $($e.Message)" }
+          }
+          if ($failed -gt 0) { exit 1 }
+
+  fuzz:
+    name: Fuzz (every target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FUZZTIME: 15s
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          check-latest: false
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - name: Prepare the verified AmneziaWG and quic-go modules
+        run: |
+          go mod download all
+          python3 -B tools/prepare_awg.py
+          python3 -B tools/prepare_quic.py
+      - name: Fuzz every untrusted-input parser
+        run: tools/ci/check.sh fuzz
+      - name: Keep any crashing input
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fuzz-crashers
+          path: '**/testdata/fuzz/**'
+          if-no-files-found: ignore

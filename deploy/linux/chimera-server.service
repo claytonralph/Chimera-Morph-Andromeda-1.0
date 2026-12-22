@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Chimera VPN Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStartPre=/usr/bin/test -c /dev/net/tun
+ExecStartPre=/usr/local/sbin/chimera-server --config /etc/chimera/server.conf --check
+ExecStart=/usr/local/sbin/chimera-server --config /etc/chimera/server.conf --interface chimera0 --gateway off --endurance-probe
+Restart=on-failure
+# Exit 78 means native resource cleanup is unconfirmed.
+RestartPreventExitStatus=78
+RestartSec=3
+User=root
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+DeviceAllow=/dev/net/tun rw
+PrivateDevices=false
+ReadWritePaths=/etc/chimera /run/chimera /var/lib/chimera
+RuntimeDirectory=chimera
+RuntimeDirectoryMode=0750
+StateDirectory=chimera
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

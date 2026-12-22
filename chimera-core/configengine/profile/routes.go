@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Relocated adapter profile predicates.
+package profile
+
+import (
+	c "chimera.dev/contracts"
+	"net/netip"
+	"slices"
+)
+
+// fullTunnelRequested reports whether the profile asks for every IPv4
+// destination through the tunnel: a peer AllowedIPs entry of 0.0.0.0/0 or the
+// legacy half-default pair. Such prefixes are never installed in the main
+// routing table; the full-tunnel owner routes them through its own table
+// behind a fail-closed firewall barrier.
+func (cfg Config) RequestsFullTunnel() bool {
+	for _, p := range cfg.Peers {
+		for _, prefix := range p.AllowedIPs {
+			if prefix.Addr().Is4() && prefix.Bits() <= 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func DefaultLikePrefix(p netip.Prefix) bool { return p.Bits() <= 1 }
+
+func (cfg Config) NetworkPlan(iface string) c.NetworkPlan {
+	p := c.NetworkPlan{Interface: iface, MTU: cfg.Interface.MTU, Addresses: slices.Clone(cfg.Interface.Addresses)}
+	if cfg.Interface.AutoRoutes {
+		for _, peer := range cfg.Peers {
+			for _, prefix := range peer.AllowedIPs {
+				if DefaultLikePrefix(prefix) {
+					continue // full-tunnel owner routes these in its own table
+				}
+				p.Routes = append(p.Routes, prefix)
+			}
+		}
+	}
+	return p
+}

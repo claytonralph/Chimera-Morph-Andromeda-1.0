@@ -1,15 +1,15 @@
 # Release policy
 
-A public release should identify its exact source revision, supported operating systems and architectures, verified functionality, build inputs, known limitations and applicable third-party notices.
+A release must identify its exact source revision, supported systems and architectures, verified functionality, build inputs, known limitations and third-party notices.
 
-## Frozen scope
+## Qualification
 
-The intended initial 1.0 subset is Linux, tested carriers and mandatory PQ protection at connection time. The broader architecture continues to include Windows and all five carriers. Only explicitly qualified features and platforms may be advertised as supported. A subset release does not authorise architectural changes or the removal of mandatory security boundaries.
+The 1.0.0 R24 source is published separately from the executable release. Local compilation does not establish working native VPN operation or security certification. The [R24 evidence](R24-LOCAL-QUALIFICATION.md) records the exact checks and blockers; the [release qualification checklist](RELEASE-QUALIFICATION.md) defines the outstanding mandatory gates. No failures may be silently waived.
 
-## Release evidence
+The [frozen architecture](FROZEN-TARGET.md) remains the controlling target: a tested subset does not authorise the removal of security boundaries or architectural requirements. Only demonstrably qualified features and platforms may be advertised as supported.
 
-Use explicit prerelease labels where appropriate. Do not use a successful compilation as evidence of working connectivity or security certification. Document the scope of testing, backend conformance and capability negotiation evidence, and retain the distinction between ordinary supported operation and experimental research.
+## Publication
 
-Before publishing an executable, review its contents for credentials and confidential material, confirm distribution rights and provide release-specific integrity checks. Preserve existing authentication and safety boundaries. The Apache 2.0 objective covers eligible original Chimera components only; external components retain applicable licensing obligations.
+The release workflow stages a draft upon a matching version tag. Confirm platform acceptance, integrity, signing policy, distribution rights, licensing, safe handling of credentials and explicit scope before making the draft public. SHA-256 integrity manifests do not authenticate a publisher. Source, application, server, SDK and developer-kit packages must refer to the same committed revision. External module registry publication is separate.
 
-No release has been created by this documentation package. See [the frozen architecture overview](ARCHITECTURE.md) and [public project status](PROJECT-STATUS.md).
+Retain the Apache-2.0 scope for eligible original Chimera work and all applicable upstream notices; never relicense external code by implication.

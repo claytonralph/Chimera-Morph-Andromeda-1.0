@@ -2,93 +2,90 @@
   <img src="docs/media/chimera-andromeda-banner.svg" alt="Chimera Morph Andromeda 1.0, VTM Labs modular VPN architecture" width="100%">
 </p>
 
-<p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-315675?style=flat-square" alt="Apache 2.0 licence"></a>
-  <a href="docs/PROJECT-STATUS.md"><img src="https://img.shields.io/badge/public%20repository-documentation%20stage-c78936?style=flat-square" alt="Documentation stage"></a>
-  <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/architecture-frozen-17899d?style=flat-square" alt="Frozen architecture"></a>
-  <a href="docs/ARCHITECTURE.md#platform-adapters"><img src="https://img.shields.io/badge/platform%20targets-Linux%20%7C%20Windows-496c9b?style=flat-square" alt="Linux and Windows targets"></a>
-  <a href="SECURITY.md"><img src="https://img.shields.io/badge/security-responsible%20disclosure-277e80?style=flat-square" alt="Security policy"></a>
-</p>
+# CHIMERA · Morph Andromeda
 
-<p align="center">
-  <a href="#overview">Overview</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#engineering-pillars">Engineering</a> ·
-  <a href="#platform-targets">Platforms</a> ·
-  <a href="#documentation">Documentation</a> ·
-  <a href="#ecosystem">Ecosystem</a> ·
-  <a href="#support-vtm-labs">Support</a>
-</p>
+**An adaptive, modular VPN architecture for Windows and Linux, developed by VTM Labs.**
 
----
+Chimera combines an independent policy engine with an external AmneziaWG backend, adaptive connection management and native network protection. Its desktop client presents a simple local interface while the engine manages transport selection, connection state and recovery.
 
-> [!IMPORTANT]
-> **Public repository status: documentation and project policies.** This repository does not yet publish the application source, SDK packages, executables or installers. The **1.0** designation describes the intended programme, not an available or independently certified production release. See the [project status](docs/PROJECT-STATUS.md) and [release policy](docs/RELEASE-POLICY.md).
+[Architecture](docs/ARCHITECTURE.md) · [Build from source](#build-from-source) · [Server setup](docs/SERVER-SETUP.md) · [Release qualification](docs/RELEASE-QUALIFICATION.md) · [VTM Labs](https://vtmlabs.top)
 
-## Overview
+[![CI](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/workflows/ci.yml/badge.svg)](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/workflows/ci.yml)
 
-**Chimera Morph Andromeda** is a modular VPN engineering programme that gives Chimera its own policy, intelligence, control plane and diagnostics, independently of any interchangeable external VPN backend.
+## What is in this repository?
 
-The frozen target architecture separates an independent security and control core from native Linux/Windows networking, the Morph / Genome packet-shaping layer, five transport carriers and the external backend adapter boundary.
+- **Full R24 source** for the Windows and Linux desktop client, Linux server, independent core, platform components and backend integration.
+- **Autopilot and Morph:** connection monitoring, adaptive transport selection and traffic-shaping modules.
+- **Transport layer:** direct UDP, QUIC/HTTP3 and TCP/TLS paths through the current backend integration.
+- **Security components:** hybrid ML-KEM-768 and X25519 key-renewal logic, private configuration storage, network protection and recovery.
+- **Developer tooling:** pinned dependency preparation, CI, packaging, regression tests, SDK assembly and offline developer-kit assembly.
 
-**Architecture and research:** Dr. Ralph Clayton · [VTM Labs](https://vtmlabs.top/)
+These describe the implementation and build scope, not a guarantee of security, reliability or interoperability on every network.
 
 ## Architecture
 
-<p align="center">
-  <img src="docs/media/chimera-andromeda-architecture.svg" alt="Diagram of the independent Chimera core and distinct platform, carrier and external backend boundaries" width="100%">
-</p>
+![Frozen target architecture](docs/media/chimera-andromeda-architecture.svg)
 
-<p align="center"><em>Conceptual target architecture, not a diagram of verified runtime coverage.</em></p>
+*Conceptual frozen architecture; the implementation map below describes R24.*
 
-The independent Chimera core owns admission, policy, control, data-plane intelligence and diagnostics. OS-native adapters execute authorised operations only. Carrier implementations move opaque encrypted packets, and backend adapters translate through independent contracts without becoming the policy owner.
+The core owns application and connection policy. Carriers, operating-system adapters and the VPN backend are separate component boundaries. The [R24 implementation map](docs/ARCHITECTURE.md) identifies the actual modules; the [frozen architecture target](docs/FROZEN-TARGET.md) retains the longer-term requirements, including privilege separation, multipath and a second backend.
 
-[Detailed frozen architecture](docs/ARCHITECTURE.md) · [Privilege boundary](docs/ARCHITECTURE.md#privilege-boundary) · [Public project status](docs/PROJECT-STATUS.md)
+## Platforms and distribution
 
-## Engineering pillars
+![Platform architecture targets](docs/media/chimera-andromeda-platforms.svg)
 
-| Layer | Role within the frozen target |
-| :--- | :--- |
-| **Control plane** | Controller, transport control, mobility, recovery, configuration and peer state |
-| **Security plane** | PQ Engine, PQ lifecycle, Netguard policy, peer authentication, secrets and policy checks |
-| **Data plane** | Dataplane and BioCore |
-| **Diagnostics plane** | Events, counters, field debugging and health/status model |
-| **Morph / Genome** | Chimera-owned packet shaping, padding, junk packets and header shaping |
-| **Carrier layer** | Direct UDP, QUIC, HTTP/3, multipath and TCP/TLS |
-| **Backend contract** | Capability negotiation, events and conformance across independent external backends |
+| Deliverable | AMD64 | ARM64 | Description |
+| --- | --- | --- | --- |
+| Windows desktop | Build passed | Build passed | CMD/PowerShell installer and local desktop web UI |
+| Linux desktop | Build passed | Build passed | Native executable with local desktop web UI |
+| Linux server | Build passed | Build passed | Server executable and systemd setup |
+| Complete source | Included | Included | Go workspace, tools, deployment and documentation |
+| Go SDK | 26 modules | 45 packages | Reusable local workspace modules |
+| Developer kit | Linux AMD64 | — | Source, SDK, Go toolchain and pinned offline dependencies |
 
-These are architectural responsibilities. Individual capabilities require implementation, integration and release-specific verification before being labelled supported.
+**Version 1.0.0 (R24): build-complete candidate.** The [release folder](Releases/v1.0.0/RELEASE-NOTES.md) contains the six application/server builds, full source, SDK, split developer kit, evidence and SHA-256 manifests. Follow the [reconstruction instructions](Releases/v1.0.0/RELEASE-NOTES.md) for the developer kit. Native qualification and signing are pending; a checked-in package folder is not an independently certified or signed release. Track current engineering runs in [GitHub Actions](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions).
 
-## Platform targets
+## Local engineering evidence
 
-<p align="center">
-  <img src="docs/media/chimera-andromeda-platforms.svg" alt="Linux and Windows native platform targets attached to the shared independent Chimera core" width="100%">
-</p>
+Build and static-analysis checks passed. Three race-test packages remain outstanding because the local environment denied native socket/netlink operations; no test waiver was applied. Full native VPN acceptance, longer fuzz runs, Windows installer testing and signing are pending. See the [R24 local qualification record](docs/R24-LOCAL-QUALIFICATION.md) and [mandatory release checks](docs/RELEASE-QUALIFICATION.md).
 
-| Target | Native responsibilities | Release status |
-| :--- | :--- | :--- |
-| **Linux** | TUN, nftables, routing, DNS, namespaces, systemd | Target for intended initial 1.0 subset; no binaries published in this repository |
-| **Windows** | Wintun, WFP, routing, DNS, DPAPI, services | Architectural target; separately qualified support not established by this repository |
-| **Developer interfaces** | Independent contracts, CLI / tooling, controller API | Planned public distribution; no SDK or module package published here |
+## Build from source
 
-### Intended initial 1.0 subset
+Requirements: Go **1.27.3**, Python 3 and a shell for the packaging tools.
 
-The existing [release policy](docs/RELEASE-POLICY.md) identifies **Linux, tested carriers and mandatory PQ protection at connection time** as the intended initial subset. Windows and the other carriers remain in the broader target. Source availability, compilation, integration and native operational qualification are different milestones.
+```sh
+go mod download all
+python3 -B tools/prepare_awg.py
+python3 -B tools/prepare_quic.py
+go build -o chimera ./apps/chimera
+GOOS=windows go build -o chimera.exe ./apps/chimera
+go build -o chimera-server ./apps/chimera/cmd/chimera-server
+```
 
-When publicly distributed, a release should identify its exact source revision, supported platforms, checked functionality, checksums, third-party notices and limitations. Do not treat this documentation as certification evidence.
+Preparation verifies the pinned upstream modules and introduces local workspace replacements. Do not commit the generated `go.work` modifications.
 
-## Documentation
+To build distribution packages, see the scripts in [tools/ci](tools/ci), including `package-app.sh`, `package-server.sh` and `package-extras.py`. Contributor checks and their prerequisites are documented in [CONTRIBUTING.md](CONTRIBUTING.md). Local builds alone do not release binaries.
 
-| Resource | Purpose |
-| :--- | :--- |
-| [Architecture](docs/ARCHITECTURE.md) | Frozen architecture, privilege boundaries and module responsibilities |
-| [Project status](docs/PROJECT-STATUS.md) | Publication scope and status terminology |
-| [Release policy](docs/RELEASE-POLICY.md) | Evidence and publication requirements |
-| [Dependency policy](docs/DEPENDENCIES.md) | Third-party inventory policy |
-| [Security](SECURITY.md) | Responsible vulnerability reporting |
-| [Contributing](CONTRIBUTING.md) | Contribution scope and workflow |
-| [Third-party notices](THIRD-PARTY-NOTICES.md) | External components and licence boundaries |
-| [Changelog](CHANGELOG.md) | Public documentation history |
+## Getting started
+
+- **Linux server:** follow the [server setup guide](docs/SERVER-SETUP.md) on an authorised Linux host.
+- **Windows client:** use the packaged installer; follow the [Windows acceptance plan](docs/WINDOWS-TEST.md).
+- **Linux client:** run the built client on a suitable Linux host, follow its local interface and add a device profile from a server you administer.
+
+Keep device profiles and private keys confidential.
+
+## Explore the source
+
+| Component | Purpose |
+| --- | --- |
+| [apps/chimera](apps/chimera) | Client, local UI and server entry point |
+| [chimera-core](chimera-core) | Controller, contracts, configuration, policy, PQ, mobility, Morph and Genome |
+| [transport](transport) | Network carriers, platform network operations and Netguard |
+| [integration](integration) | AmneziaWG adapter and configuration compatibility |
+| [platform](platform) | Configuration storage and resource monitoring |
+| [deploy](deploy) | Windows installation and Linux server deployment |
+| [tools](tools) | CI, source preparation, boundary checks and packaging |
+| [docs](docs) | Architecture, status, release gates and engineering history |
 
 ## Ecosystem
 
@@ -114,14 +111,12 @@ Support independent scientific research, open-source engineering and laboratory 
 
 Verify the address and select the correct native cryptocurrency network before transferring any funds. Donation details are shared with the public VTM Labs / EVA-GALAXY repository; Chimera does not handle donations in its software.
 
-## Licence and acknowledgements
+## Licence and security
 
-Original eligible Chimera contributions in this repository are provided under [Apache License 2.0](LICENSE). External backends and other third-party components retain their own licences, attribution and distribution obligations. See [Third-party notices](THIRD-PARTY-NOTICES.md) and [release policy](docs/RELEASE-POLICY.md).
+Original Chimera code is distributed under [Apache License 2.0](LICENSE); seven derived Go files remain MIT and upstream dependencies retain their respective licences. See [licence scope](LICENSE-SCOPE.md), [NOTICE](NOTICE) and [third-party notices](THIRD-PARTY-NOTICES.md). Chimera is not affiliated with WireGuard or AmneziaWG.
 
-No affiliation with or endorsement by WireGuard, AmneziaWG or other upstream projects is implied.
+Independent security review and responsible disclosure are welcome. Follow [SECURITY.md](SECURITY.md); do not submit private keys or sensitive logs to public issues.
 
-<p align="center">
-  <strong>CHIMERA MORPH · ANDROMEDA 1.0</strong><br>
-  <a href="https://vtmlabs.top/">VTM Labs</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="SECURITY.md">Security</a> · <a href="https://github.com/claytonralph/Eva-Galaxy">EVA-GALAXY</a><br>
-  © 2026 Dr. Ralph Clayton
-</p>
+---
+
+**Project Chimera · VTM Labs · 2026**

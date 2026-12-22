@@ -1,0 +1,1035 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package awgadapter
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	c "chimera.dev/contracts"
+	"chimera.dev/controller/autopilot"
+	"chimera.dev/controller/intelligence"
+	"chimera.dev/coreruntime"
+	morph "chimera.dev/morphengine/morph"
+	awgconn "github.com/amnezia-vpn/amneziawg-go/v3/conn"
+	awgdevice "github.com/amnezia-vpn/amneziawg-go/v3/device"
+)
+
+// Chimera Autopilot, adapter side: it carries out the brain's decisions on
+// the live device. Switching a transport only changes where the encrypted
+// packets go (straight to the server, or into a local carrier relay); the
+// device, keys, routes, full tunnel and kill switch stay up throughout.
+
+const autopilotTick = 2 * time.Second
+
+// autopilotFiles are the inline credentials written to a private directory
+// for the carrier loaders, which read files.
+type autopilotFiles struct {
+	dir, ca, cert, key string
+	site, siteKey      string // website disguise: the website certificate (and the server's key)
+}
+
+func writeAutopilotFiles(a AutopilotProfile) (*autopilotFiles, error) {
+	dir, err := makePrivateTempDir("chimera-autopilot-")
+	if err != nil {
+		return nil, err
+	}
+	f := &autopilotFiles{dir: dir, ca: filepath.Join(dir, "ca.pem"), cert: filepath.Join(dir, "cert.pem"), key: filepath.Join(dir, "key.pem")}
+	items := []struct {
+		path, b64, kind string
+	}{{f.ca, a.CA, "CERTIFICATE"}, {f.cert, a.Cert, "CERTIFICATE"}, {f.key, a.Key, "PRIVATE KEY"}}
+	if a.Site != "" {
+		f.site = filepath.Join(dir, "site.pem")
+		items = append(items, struct{ path, b64, kind string }{f.site, a.Site, "CERTIFICATE"})
+		if a.SiteKey != "" {
+			f.siteKey = filepath.Join(dir, "site-key.pem")
+			items = append(items, struct{ path, b64, kind string }{f.siteKey, a.SiteKey, "PRIVATE KEY"})
+		}
+	}
+	for _, item := range items {
+		der, err := base64.StdEncoding.DecodeString(strings.TrimSpace(item.b64))
+		if err != nil {
+			f.remove()
+			return nil, errors.New("invalid inline Autopilot credential")
+		}
+		data := pem.EncodeToMemory(&pem.Block{Type: item.kind, Bytes: der})
+		clear(der)
+		err = writePrivateFile(item.path, data)
+		clear(data)
+		if err != nil {
+			f.remove()
+			return nil, err
+		}
+	}
+	return f, nil
+}
+
+func (f *autopilotFiles) remove() {
+	if f != nil && f.dir != "" {
+		_ = os.RemoveAll(f.dir)
+	}
+}
+
+// freeLoopbackUDPPorts reserves n distinct loopback UDP ports.
+func freeLoopbackUDPPorts(n int) ([]uint16, error) {
+	var conns []*net.UDPConn
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+	var ports []uint16
+	for len(ports) < n {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			return nil, err
+		}
+		conns = append(conns, c)
+		ports = append(ports, uint16(c.LocalAddr().(*net.UDPAddr).Port))
+	}
+	return ports, nil
+}
+
+func loopback(p uint16) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(int(p))) }
+
+// autopilotClientRungConfig builds the managed-carrier client configuration
+// for one rung on top of the running profile.
+func autopilotClientRungConfig(base Config, rung string, f *autopilotFiles, backendPort uint16) (Config, error) {
+	a := base.Interface.Autopilot
+	cfg := base
+	cfg.Peers = append([]PeerConfig(nil), base.Peers...)
+	cfg.Interface.ListenPort = backendPort
+	cc := CarrierConfig{Mode: rung, Role: "client", Cert: f.cert, Key: f.key, CA: f.ca, ServerName: a.ServerName}
+	if f.site != "" {
+		// The website disguise: trust exactly the website certificate; the
+		// device credential signs the proof.
+		cc.CA, cc.Door = f.site, true
+	}
+	switch rung {
+	case autopilot.RungQUIC, autopilot.RungHTTP3:
+		ports, err := freeLoopbackUDPPorts(1)
+		if err != nil {
+			return Config{}, err
+		}
+		cc.Listen = loopback(ports[0])
+		cc.Remote = a.QUIC
+		if rung == autopilot.RungHTTP3 {
+			cc.Remote = a.HTTP3
+			ep, err := netip.ParseAddrPort(base.Peers[0].Endpoint)
+			if err != nil {
+				return Config{}, err
+			}
+			cc.Target = loopback(ep.Port()) // the server's VPN port, on the server
+		}
+	case autopilot.RungTLS:
+		ports, err := freeLoopbackUDPPorts(3)
+		if err != nil {
+			return Config{}, err
+		}
+		for _, p := range ports {
+			cc.RelayPorts = append(cc.RelayPorts, loopback(p))
+		}
+		cc.Listen = cc.RelayPorts[0]
+		cc.Remote = a.TLS
+		cc.Padding = "on"
+	default:
+		return Config{}, fmt.Errorf("unknown Autopilot rung %q", rung)
+	}
+	cfg.Interface.Carrier = cc
+	cfg.Peers[0].Endpoint = cc.Listen
+	if err := validateCarrierMode(cfg, true); err != nil {
+		return Config{}, fmt.Errorf("%s rung: %w", rung, err)
+	}
+	return cfg, nil
+}
+
+// autopilotServerConfigs builds one managed-carrier server configuration per
+// configured listener.
+func autopilotServerConfigs(base Config, f *autopilotFiles) ([]Config, error) {
+	a := base.Interface.Autopilot
+	pins := strings.Join(a.ClientPins, ",")
+	if len(base.Peers) == 0 {
+		return nil, errors.New("an Autopilot server needs at least one device peer")
+	}
+	var out []Config
+	for _, l := range []struct{ mode, listen string }{{"quic", a.QUIC}, {"http3", a.HTTP3}, {"tls", a.TLS}} {
+		if l.listen == "" {
+			continue
+		}
+		cfg := base
+		// A carrier listener relays every device to the server's own
+		// WireGuard port, and WireGuard tells the devices apart by their
+		// keys. The carrier needs no peer list, only the one placeholder its
+		// configuration checks expect, so a server with any number of
+		// devices starts its carriers.
+		placeholder := base.Peers[0]
+		placeholder.Endpoint = ""
+		cfg.Peers = []PeerConfig{placeholder}
+		cfg.Interface.Carrier = CarrierConfig{Mode: l.mode, Role: "server", Listen: l.listen, Cert: f.cert, Key: f.key, CA: f.ca, PeerPin: pins}
+		if f.siteKey != "" {
+			// The website disguise: show the website certificate, serve the
+			// website, admit device proofs signed under the device CA.
+			cc := &cfg.Interface.Carrier
+			cc.Cert, cc.Key, cc.Door, cc.SiteDir = f.site, f.siteKey, true, a.SiteDir
+			if l.mode == "tls" {
+				cc.AltSvc = autopilotAltSvc(a.HTTP3)
+			}
+		}
+		if l.mode == "tls" {
+			cfg.Interface.Carrier.Padding = "on"
+			// HTTP/3 usually holds UDP 443 too: relay from a free loopback port.
+			ports, err := freeLoopbackUDPPorts(1)
+			if err != nil {
+				return nil, err
+			}
+			cfg.Interface.Carrier.RelayPorts = []string{loopback(ports[0])}
+		}
+		out = append(out, cfg)
+	}
+	return out, nil
+}
+
+// autopilotAltSvc is the HTTP/3 advertisement the TCP website sends, as a
+// real HTTP/3 site does, when the HTTP/3 carrier listens.
+func autopilotAltSvc(http3 string) string {
+	ap, err := netip.ParseAddrPort(http3)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf(`h3=":%d"; ma=86400`, ap.Port())
+}
+
+// autopilotBind confines the device to the active transport: in direct mode
+// it refuses the loopback relays (so a late relay packet cannot pull the
+// endpoint back), in carrier mode it refuses everything but the relay ports
+// (so a late direct packet cannot pull it out of the carrier).
+type autopilotBind struct {
+	awgconn.Bind
+	mu      sync.RWMutex
+	carrier bool
+	allowed map[uint16]bool
+}
+
+func newAutopilotBind(base awgconn.Bind) *autopilotBind { return &autopilotBind{Bind: base} }
+
+func (b *autopilotBind) setDirect() {
+	b.mu.Lock()
+	b.carrier, b.allowed = false, nil
+	b.mu.Unlock()
+}
+
+func (b *autopilotBind) setCarrier(endpoints []string) {
+	allowed := map[uint16]bool{}
+	for _, e := range endpoints {
+		if ap, err := netip.ParseAddrPort(e); err == nil {
+			allowed[ap.Port()] = true
+		}
+	}
+	b.mu.Lock()
+	b.carrier, b.allowed = true, allowed
+	b.mu.Unlock()
+}
+
+func (b *autopilotBind) allows(ep awgconn.Endpoint) bool {
+	if ep == nil {
+		return false
+	}
+	addr, err := netip.ParseAddrPort(ep.DstToString())
+	if err != nil {
+		return false
+	}
+	isLoop := addr.Addr().Unmap() == netip.AddrFrom4([4]byte{127, 0, 0, 1})
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if !b.carrier {
+		return !isLoop
+	}
+	return isLoop && b.allowed[addr.Port()]
+}
+
+func (b *autopilotBind) ParseEndpoint(raw string) (awgconn.Endpoint, error) {
+	ep, err := b.Bind.ParseEndpoint(raw)
+	if err != nil {
+		return nil, err
+	}
+	if !b.allows(ep) {
+		return nil, errors.New("Autopilot refuses an endpoint outside the active transport")
+	}
+	return ep, nil
+}
+
+func (b *autopilotBind) Send(bufs [][]byte, ep awgconn.Endpoint) error {
+	if !b.allows(ep) {
+		return errors.New("Autopilot refuses a send outside the active transport")
+	}
+	return b.Bind.Send(bufs, ep)
+}
+
+func (b *autopilotBind) Open(port uint16) ([]awgconn.ReceiveFunc, uint16, error) {
+	receivers, actual, err := b.Bind.Open(port)
+	if err != nil {
+		return nil, actual, err
+	}
+	wrapped := make([]awgconn.ReceiveFunc, len(receivers))
+	for i, receive := range receivers {
+		fn := receive
+		wrapped[i] = func(packets [][]byte, sizes []int, eps []awgconn.Endpoint) (int, error) {
+			n, e := fn(packets, sizes, eps)
+			if e != nil {
+				return n, e
+			}
+			if n < 0 || n > len(sizes) || n > len(eps) || n > len(packets) {
+				return 0, errors.New("backend returned an invalid batch")
+			}
+			for j := 0; j < n; j++ {
+				if sizes[j] != 0 && !b.allows(eps[j]) {
+					sizes[j], eps[j] = 0, nil
+				}
+			}
+			return n, nil
+		}
+	}
+	return wrapped, actual, nil
+}
+
+// autopilotDevice is the part of the encrypted device the run loop uses.
+type autopilotDevice interface {
+	IpcGet() (string, error)
+	IpcSet(string) error
+	Wait() chan struct{}
+}
+
+// autopilotRun is the client loop: observe, decide, switch.
+type autopilotRun struct {
+	log            func(level, format string, args ...any)
+	dev            autopilotDevice
+	mobDev         mobilityDevice
+	bind           *autopilotBind
+	base           Config
+	files          *autopilotFiles
+	peerKey        string
+	backend        uint16
+	brain          *autopilot.Brain
+	mobPlan        []coreruntime.MobilityPolicy
+	mobKeys        map[c.PeerID]string
+	inbound        func() uint64 // authenticated data packets delivered to the TUN device
+	probe          *autopilotProbe
+	posture        func(string, *intelligence.Shape) // applies a Morph shaping posture (nil: no Morph)
+	applied        string                            // posture (and shape) currently applied
+	pool           []string                          // direct endpoints for rotation: main first, then IPv4 spares
+	poolAt         int
+	rotatingDirect bool // direct endpoint is being rotated (not a mobility failover)
+
+	// background work: standby checks and diagnoses
+	bgCtx     context.Context
+	bgCancel  context.CancelFunc
+	bg        sync.WaitGroup
+	bgMu      sync.Mutex
+	standbyIn []autopilot.CarrierCheck
+	diagIn    *intelligence.Diagnosis
+	diagBusy  bool
+
+	mu       sync.Mutex
+	rung     string
+	carrier  *managedCarrier
+	gen      uint64 // bumps on every switch; stale carrier callbacks are refused
+	mobility *mobilityRunner
+	status   c.AutopilotStatus
+
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (r *autopilotRun) logf(level, format string, args ...any) {
+	if r.log != nil {
+		r.log(level, format, args...)
+	}
+}
+
+// start picks the first rung and starts the loop.
+func (r *autopilotRun) start() {
+	r.bgCtx, r.bgCancel = context.WithCancel(context.Background())
+	now := time.Now()
+	r.apply(now, r.brain.Start(now))
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cancel, r.done = cancel, make(chan struct{})
+	go r.loop(ctx)
+}
+
+func (r *autopilotRun) loop(ctx context.Context) {
+	defer close(r.done)
+	t := time.NewTicker(autopilotTick)
+	defer t.Stop()
+	stopped := r.dev.Wait()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stopped:
+			return
+		case now := <-t.C:
+			o := r.observe(now)
+			r.apply(now, r.brain.Observe(o))
+		}
+	}
+}
+
+func (r *autopilotRun) observe(now time.Time) autopilot.Observation {
+	o := autopilot.Observation{Now: now, TransportUp: true}
+	if raw, err := r.dev.IpcGet(); err == nil {
+		o.LastHandshake = peerHandshakeByKey(raw, r.peerKey, now)
+		o.RxBytes, o.TxBytes = peerTransferByKey(raw, r.peerKey)
+	}
+	for _, p := range r.probe.results() {
+		o.Probes = append(o.Probes, autopilot.Probe{RTT: p.rtt, Lost: p.lost})
+	}
+	if r.inbound != nil {
+		o.Received = r.inbound()
+	}
+	if gw, _ := currentNetworkIdentity(); gw == "" && currentNetworkIdentitySupported {
+		o.NetworkDown = true
+	}
+	r.bgMu.Lock()
+	o.Standby, r.standbyIn = r.standbyIn, nil
+	o.Diagnosis, r.diagIn = r.diagIn, nil
+	r.bgMu.Unlock()
+	// One small round-trip probe per tick measures loss and latency and,
+	// when the tunnel is idle, keeps the received count moving. It leaves
+	// at a random moment within the tick, so probes form no fixed rhythm.
+	delay := time.Duration(rand.Float64() * float64(1200*time.Millisecond))
+	r.bg.Add(1)
+	go func() {
+		defer r.bg.Done()
+		select {
+		case <-time.After(delay):
+			r.probe.send()
+		case <-r.bgCtx.Done():
+		}
+	}()
+	r.mu.Lock()
+	if r.carrier != nil {
+		s := r.carrier.status()
+		o.TransportUp = s.Running
+		o.CarrierError = s.LastError
+	}
+	r.mu.Unlock()
+	return o
+}
+
+// apply carries out a decision. A rung that fails to start synchronously is
+// reported back to the brain at once; a race is run to completion here.
+func (r *autopilotRun) apply(now time.Time, d autopilot.Decision) {
+	for {
+		if d.Diagnose {
+			r.diagnose()
+		}
+		if d.Standby != "" {
+			if strings.HasPrefix(d.Reason, "checking early") {
+				r.logf("INFO", "Autopilot: %s", d.Reason)
+			}
+			r.standby(d.Standby)
+		}
+		if !d.Switch {
+			if d.Reason != "" && d.Standby == "" {
+				r.logf("INFO", "Autopilot: %s", d.Reason)
+			}
+			break
+		}
+		if len(d.Race) > 0 {
+			r.logf("INFO", "Autopilot: racing %s (%s)", strings.Join(d.Race, ", "), d.Reason)
+			winner, checks := r.race(d.Race)
+			t := time.Now()
+			next := r.brain.RaceResult(t, winner, checks)
+			if winner != "" {
+				r.logf("INFO", "Autopilot: %s won the race", winner)
+				r.brain.Activated(t)
+			}
+			d = next
+			continue
+		}
+		if d.Rotate {
+			r.logf("INFO", "Autopilot: %s", d.Reason)
+		} else {
+			r.logf("INFO", "Autopilot: switching to %s (%s)", d.To, d.Reason)
+		}
+		if err := r.activate(d.To, d.Rotate); err != nil {
+			r.logf("WARN", "Autopilot: %s could not start: %v", d.To, err)
+			d = r.brain.ActivationFailed(now)
+			continue
+		}
+		r.brain.Activated(now)
+		break
+	}
+	r.publish(now)
+}
+
+// raceTimeout bounds a race; a carrier that has not connected by then is
+// counted as failed. raceGrace lets a more preferred carrier that is a
+// moment slower still win.
+const (
+	raceTimeout = 9 * time.Second
+	raceGrace   = 1200 * time.Millisecond
+)
+
+type raceEntrant struct {
+	rung      string
+	cfg       Config
+	carrier   *managedCarrier
+	err       error
+	connected time.Time
+
+	mu     sync.Mutex
+	chosen bool
+	lastEP string
+}
+
+// race opens every candidate carrier at once and puts the tunnel on the
+// most preferred one that connects first (within a short grace period).
+// The others are closed. Device, routes and kill switch stay as they are.
+func (r *autopilotRun) race(cands []string) (string, []autopilot.CarrierCheck) {
+	r.mu.Lock()
+	r.gen++
+	gen := r.gen
+	if r.carrier != nil {
+		_ = r.carrier.close()
+		r.carrier = nil
+	}
+	r.mobility.stop()
+	r.mobility = nil
+	r.rotatingDirect = false
+	r.mu.Unlock()
+
+	var entrants []*raceEntrant
+	for _, rung := range cands {
+		e := &raceEntrant{rung: rung}
+		entrants = append(entrants, e)
+		cfg, err := autopilotClientRungConfig(r.base, rung, r.files, r.backend)
+		if err != nil {
+			e.err = err
+			continue
+		}
+		e.cfg = cfg
+		update := func(endpoint string) error {
+			e.mu.Lock()
+			e.lastEP = endpoint
+			chosen := e.chosen
+			e.mu.Unlock()
+			if !chosen {
+				return nil // not (yet) the winner: remember, do not steer the tunnel
+			}
+			r.mu.Lock()
+			current := r.gen == gen
+			r.mu.Unlock()
+			if !current {
+				return errors.New("Autopilot carrier generation retired")
+			}
+			return r.dev.IpcSet(fmt.Sprintf("public_key=%s\nendpoint=%s\n", r.peerKey, endpoint))
+		}
+		e.carrier, e.err = startManagedCarrierWithPolicy(cfg, quietCarrierLog(r.log), true, update)
+	}
+	start := time.Now()
+	var winner *raceEntrant
+	var firstOK time.Time
+	for winner == nil && time.Since(start) < raceTimeout {
+		select {
+		case <-r.bgCtx.Done():
+			for _, e := range entrants {
+				if e.carrier != nil {
+					_ = e.carrier.close()
+				}
+			}
+			return "", nil
+		case <-time.After(100 * time.Millisecond):
+		}
+		for _, e := range entrants {
+			if e.carrier != nil && e.connected.IsZero() {
+				if st := e.carrier.status(); st.Running && !st.Connecting {
+					e.connected = time.Now()
+					if firstOK.IsZero() {
+						firstOK = e.connected
+					}
+				}
+			}
+		}
+		for i, e := range entrants {
+			if e.connected.IsZero() {
+				continue
+			}
+			// The most preferred connected entrant wins at once if nothing
+			// before it is still trying; otherwise after the grace period.
+			ahead := false
+			for _, p := range entrants[:i] {
+				if p.carrier != nil && p.connected.IsZero() {
+					ahead = true
+				}
+			}
+			if !ahead || time.Since(firstOK) >= raceGrace {
+				winner = e
+			}
+			break
+		}
+	}
+	var checks []autopilot.CarrierCheck
+	for _, e := range entrants {
+		c := autopilot.CarrierCheck{Rung: e.rung, Connected: !e.connected.IsZero()}
+		if !c.Connected {
+			switch {
+			case e.err != nil:
+				c.Err = e.err.Error()
+			case e.carrier != nil:
+				c.Err = e.carrier.status().LastError
+			}
+			if c.Err == "" {
+				c.Err = "no connection within " + raceTimeout.String()
+			}
+		}
+		checks = append(checks, c)
+		if e != winner && e.carrier != nil {
+			_ = e.carrier.close()
+		}
+	}
+	if winner == nil {
+		return "", checks
+	}
+	cc := winner.cfg.Interface.Carrier
+	r.mu.Lock()
+	r.bind.setCarrier(append([]string{cc.Listen}, cc.RelayPorts...))
+	r.carrier, r.rung = winner.carrier, winner.rung
+	r.mu.Unlock()
+	winner.mu.Lock()
+	winner.chosen = true
+	ep := winner.lastEP
+	winner.mu.Unlock()
+	if winner.rung != autopilot.RungTLS {
+		ep = cc.Listen
+	}
+	if ep != "" {
+		if err := r.dev.IpcSet(fmt.Sprintf("public_key=%s\nendpoint=%s\n", r.peerKey, ep)); err != nil {
+			r.logf("WARN", "Autopilot: could not point the tunnel at %s: %v", winner.rung, err)
+		}
+	}
+	return winner.rung, checks
+}
+
+// standby opens one carrier connection in the background, without the
+// tunnel, and reports whether it connected.
+func (r *autopilotRun) standby(rung string) {
+	r.bg.Add(1)
+	go func() {
+		defer r.bg.Done()
+		check := autopilot.CarrierCheck{Rung: rung}
+		cfg, err := autopilotClientRungConfig(r.base, rung, r.files, r.backend)
+		if err == nil {
+			var c *managedCarrier
+			c, err = startManagedCarrierWithPolicy(cfg, quietCarrierLog(nil), true, func(string) error { return nil })
+			if err == nil {
+				deadline := time.Now().Add(raceTimeout)
+				for time.Now().Before(deadline) && !check.Connected {
+					select {
+					case <-r.bgCtx.Done():
+						_ = c.close()
+						return
+					case <-time.After(200 * time.Millisecond):
+					}
+					if st := c.status(); st.Running && !st.Connecting {
+						check.Connected = true
+					}
+				}
+				if !check.Connected {
+					check.Err = c.status().LastError
+				}
+				_ = c.close()
+			}
+		}
+		if err != nil {
+			check.Err = err.Error()
+		}
+		if !check.Connected && check.Err == "" {
+			check.Err = "no connection within " + raceTimeout.String()
+		}
+		outcome := "connects"
+		if !check.Connected {
+			outcome = "failed (" + check.Err + ")"
+		}
+		r.logf("INFO", "Autopilot: warm standby check of %s: %s", rung, outcome)
+		r.bgMu.Lock()
+		r.standbyIn = append(r.standbyIn, check)
+		r.bgMu.Unlock()
+	}()
+}
+
+// diagnose runs the active checks after a failure: is this device's own
+// network up, and does a plain TCP connection to the server's TLS port open?
+// Only destinations the kill switch already allows are contacted.
+func (r *autopilotRun) diagnose() {
+	r.bgMu.Lock()
+	if r.diagBusy {
+		r.bgMu.Unlock()
+		return
+	}
+	r.diagBusy = true
+	r.bgMu.Unlock()
+	r.bg.Add(1)
+	go func() {
+		defer r.bg.Done()
+		gw, _ := currentNetworkIdentity()
+		d := intelligence.Diagnosis{LocalNetwork: gw != "" || !currentNetworkIdentitySupported}
+		if addr := r.base.Interface.Autopilot.TLS; d.LocalNetwork && addr != "" {
+			d.ServerTCP = probeServerTCP(r.bgCtx, addr)
+		}
+		own, tcp := "up", d.ServerTCP
+		if !d.LocalNetwork {
+			own = "down"
+		}
+		if tcp == "" {
+			tcp = "not tested"
+		}
+		r.logf("INFO", "Autopilot diagnosis: own network %s; TCP to the server's port 443: %s", own, tcp)
+		r.bgMu.Lock()
+		r.diagIn, r.diagBusy = &d, false
+		r.bgMu.Unlock()
+	}()
+}
+
+// probeServerTCP opens and closes one TCP connection and classifies the
+// outcome: open, refused, timeout or unreachable.
+func probeServerTCP(ctx context.Context, addr string) string {
+	dctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(dctx, "tcp4", addr)
+	if err == nil {
+		_ = conn.Close()
+		return "open"
+	}
+	var ne net.Error
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(strings.ToLower(err.Error()), "refused"):
+		return "refused"
+	case errors.As(err, &ne) && ne.Timeout(), errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	default:
+		return "unreachable"
+	}
+}
+
+// quietCarrierLog keeps race entrants and standby checks from flooding the
+// log with retry warnings; their outcome reaches the brain through status.
+func quietCarrierLog(log func(level, format string, args ...any)) func(level, format string, args ...any) {
+	return func(level, format string, args ...any) {
+		if log != nil && level == "ERROR" {
+			log(level, format, args...)
+		}
+	}
+}
+
+func (r *autopilotRun) activate(rung string, rotate bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gen++
+	gen := r.gen
+	if r.carrier != nil {
+		if err := r.carrier.close(); err != nil {
+			r.logf("WARN", "Autopilot: previous carrier stop: %v", err)
+		}
+		r.carrier = nil
+	}
+	if rung == autopilot.RungDirect {
+		r.bind.setDirect()
+		endpoint := r.base.Peers[0].Endpoint
+		if rotate && len(r.pool) > 1 {
+			// A fresh flow on direct UDP: the next server port in the pool.
+			// Mobility stays off meanwhile so the two never fight.
+			r.mobility.stop()
+			r.mobility = nil
+			r.poolAt = (r.poolAt + 1) % len(r.pool)
+			endpoint = r.pool[r.poolAt]
+			r.rotatingDirect = true
+		} else {
+			r.poolAt, r.rotatingDirect = 0, false
+		}
+		if err := r.dev.IpcSet(fmt.Sprintf("public_key=%s\nendpoint=%s\n", r.peerKey, endpoint)); err != nil {
+			return err
+		}
+		if !r.rotatingDirect && r.mobility == nil && len(r.mobPlan) != 0 {
+			m, err := startMobility(r.mobDev, r.dev.Wait(), r.mobPlan, r.mobKeys, r.log)
+			if err != nil {
+				r.logf("WARN", "Autopilot: mobility restart failed: %v", err)
+			}
+			r.mobility = m
+		}
+		r.rung = rung
+		return nil
+	}
+	// Leaving direct (or rotating a carrier): mobility moves direct
+	// endpoints only. A carrier rotation restarts the carrier, which opens
+	// a new connection from a new local port.
+	r.mobility.stop()
+	r.mobility = nil
+	r.rotatingDirect = false
+	cfg, err := autopilotClientRungConfig(r.base, rung, r.files, r.backend)
+	if err != nil {
+		return err
+	}
+	cc := cfg.Interface.Carrier
+	allowed := append([]string{cc.Listen}, cc.RelayPorts...)
+	r.bind.setCarrier(allowed)
+	update := func(endpoint string) error {
+		r.mu.Lock()
+		current := r.gen == gen
+		r.mu.Unlock()
+		if !current {
+			return errors.New("Autopilot carrier generation retired")
+		}
+		return r.dev.IpcSet(fmt.Sprintf("public_key=%s\nendpoint=%s\n", r.peerKey, endpoint))
+	}
+	carrier, err := startManagedCarrierWithPolicy(cfg, r.log, true, update)
+	if err != nil {
+		return err
+	}
+	if rung != autopilot.RungTLS {
+		// QUIC and HTTP/3 listen on one fixed relay port; TLS moves the
+		// endpoint itself through update as each TCP generation starts.
+		if err := r.dev.IpcSet(fmt.Sprintf("public_key=%s\nendpoint=%s\n", r.peerKey, cc.Listen)); err != nil {
+			_ = carrier.close()
+			return err
+		}
+	}
+	r.carrier, r.rung = carrier, rung
+	return nil
+}
+
+func (r *autopilotRun) publish(now time.Time) {
+	s := r.brain.Status(now)
+	want := s.Posture
+	if s.Shape != nil {
+		want += ": " + s.Shape.String()
+	}
+	if r.posture != nil && want != r.applied {
+		r.posture(s.Posture, s.Shape)
+		if r.applied != "" || s.Posture != "normal" {
+			r.logf("INFO", "Chimera Intelligence: Morph shaping posture %s", want)
+		}
+		r.applied = want
+	}
+	out := c.AutopilotStatus{Active: s.Active, Healthy: s.Healthy, Threat: s.Threat, Assessment: s.Assessment, LastReason: s.LastReason, Switches: s.Switches, Remembered: s.Remembered,
+		Actions: append([]string{}, s.Actions...), Posture: s.Posture, RotateEverySeconds: s.RotateEvery.Seconds(),
+		Probes: s.Probes, ProbeLoss: s.ProbeLoss, ProbeRTTms: float64(s.ProbeRTT) / float64(time.Millisecond), RateKbps: math.Round(s.RateKbps)}
+	if s.Shape != nil {
+		out.Shape = s.Shape.String()
+	}
+	for _, h := range s.Hypotheses {
+		t := c.AutopilotThreat{Kind: h.Kind, Confidence: h.Confidence, Evidence: append([]string{}, h.Evidence...)}
+		if h.Timer > 0 {
+			t.TimerSeconds = h.Timer.Seconds()
+		}
+		out.Threats = append(out.Threats, t)
+	}
+	if out.Threats == nil {
+		out.Threats = []c.AutopilotThreat{}
+	}
+	for _, g := range s.Rungs {
+		st := c.AutopilotRungState{Name: g.Name, Active: g.Active, Failures: g.Failures, Score: g.Score}
+		if g.BackoffUntil != nil {
+			st.BackoffUntil = g.BackoffUntil.UTC().Format(time.RFC3339)
+		}
+		out.Rungs = append(out.Rungs, st)
+	}
+	r.mu.Lock()
+	r.status = out
+	r.mu.Unlock()
+}
+
+// snapshot returns the published status and the live mobility statuses.
+func (r *autopilotRun) snapshot() (*c.AutopilotStatus, []c.MobilityPeerStatus, *managedCarrier) {
+	if r == nil {
+		return nil, nil, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.status
+	s.Rungs = append([]c.AutopilotRungState(nil), r.status.Rungs...)
+	s.Threats = append([]c.AutopilotThreat(nil), r.status.Threats...)
+	s.Actions = append([]string(nil), r.status.Actions...)
+	return &s, r.mobility.statuses(), r.carrier
+}
+
+// stop ends the loop and the active carrier and removes the credentials.
+func (r *autopilotRun) stop() error {
+	if r == nil {
+		return nil
+	}
+	// Cancel background work first: a race in progress holds the loop.
+	if r.bgCancel != nil {
+		r.bgCancel()
+	}
+	if r.cancel != nil {
+		r.cancel()
+		<-r.done
+	}
+	r.bg.Wait()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gen++
+	r.mobility.stop()
+	r.mobility = nil
+	var err error
+	if r.carrier != nil {
+		err = r.carrier.close()
+		r.carrier = nil
+	}
+	r.files.remove()
+	r.probe.close()
+	if r.posture != nil && r.applied != "" {
+		r.posture("normal", nil)
+	}
+	return err
+}
+
+func profileAutopilotServer(cfg Config) bool {
+	return len(cfg.Interface.Autopilot.ClientPins) != 0
+}
+
+// startAutopilotClient starts the client loop on a running device.
+func (m *Manager) startAutopilotClient(dev *awgdevice.Device, bind *autopilotBind, cfg Config, plan []coreruntime.MobilityPolicy, keys map[c.PeerID]string, networkKeys []string) (*autopilotRun, error) {
+	raw, err := dev.IpcGet()
+	if err != nil {
+		return nil, err
+	}
+	port := uint16(0)
+	for _, line := range strings.Split(raw, "\n") {
+		if v, ok := strings.CutPrefix(line, "listen_port="); ok {
+			n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 16)
+			if err == nil {
+				port = uint16(n)
+			}
+			break
+		}
+	}
+	if port == 0 {
+		return nil, errors.New("device listen port unknown")
+	}
+	files, err := writeAutopilotFiles(cfg.Interface.Autopilot)
+	if err != nil {
+		return nil, err
+	}
+	peerKey := cfg.Peers[0].PublicKey
+	var memory autopilot.Memory
+	network := ""
+	if mem := newAutopilotMemory(); mem != nil && len(networkKeys) != 0 {
+		memory, network = networkMemory{m: mem, keys: networkKeys}, "current"
+	}
+	tuning := autopilot.Defaults()
+	tuning.DirectEndpoints = len(autopilotDirectPool(cfg))
+	brain, err := autopilot.New(cfg.Interface.Autopilot.Rungs(), tuning, memory, network)
+	if err != nil {
+		files.remove()
+		return nil, err
+	}
+	run := &autopilotRun{log: m.log, dev: dev, mobDev: dev, bind: bind, base: cfg, files: files, peerKey: peerKey, backend: port, brain: brain, mobPlan: plan, mobKeys: keys,
+		probe: &autopilotProbe{target: autopilotProbeTarget(cfg)}, pool: autopilotDirectPool(cfg)}
+	if core := m.core; core != nil {
+		run.inbound = core.inboundPackets.Load
+		run.posture = morphPosture(core.config)
+	}
+	run.start()
+	m.log("INFO", "Chimera Autopilot active: transports %s", strings.Join(brain.Rungs(), " > "))
+	return run, nil
+}
+
+// startAutopilotServer starts one carrier listener per configured transport
+// beside the direct UDP port.
+func (m *Manager) startAutopilotServer(cfg Config) error {
+	files, err := writeAutopilotFiles(cfg.Interface.Autopilot)
+	if err != nil {
+		return err
+	}
+	configs, err := autopilotServerConfigs(cfg, files)
+	if err != nil {
+		files.remove()
+		return err
+	}
+	var started []*managedCarrier
+	var names []string
+	for _, sc := range configs {
+		carrier, err := startManagedCarrierWithLog(sc, m.log)
+		if err != nil {
+			for _, s := range started {
+				_ = s.close()
+			}
+			files.remove()
+			return fmt.Errorf("%s listener %s: %w", sc.Interface.Carrier.Mode, sc.Interface.Carrier.Listen, err)
+		}
+		started = append(started, carrier)
+		names = append(names, sc.Interface.Carrier.Mode+" "+sc.Interface.Carrier.Listen)
+	}
+	m.autopilotServers, m.autopilotServerFiles = started, files
+	m.log("INFO", "Chimera Autopilot carriers listening: %s", strings.Join(names, ", "))
+	return nil
+}
+
+// autopilotDirectPool lists the direct endpoints a rotation cycles through:
+// the main endpoint, then the IPv4 spares.
+func autopilotDirectPool(cfg Config) []string {
+	out := []string{cfg.Peers[0].Endpoint}
+	for _, e := range cfg.Peers[0].EndpointPool {
+		if ap, err := netip.ParseAddrPort(e); err == nil && ap.Addr().Is4() && e != out[0] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// morphPosture returns the actuator for Intelligence's shaping posture. It
+// only changes sender-side Morph policy (shaping profile and timing jitter),
+// which needs no cooperation from the server, and restores the profile's
+// own values for the normal posture.
+func morphPosture(cfg *morph.DeviceConfig) func(string, *intelligence.Shape) {
+	if cfg == nil {
+		return nil
+	}
+	profile, jitter := cfg.V64ShapingProfile.Load(), cfg.TimingJitterUS.Load()
+	gap, timing := cfg.TimingGapUS.Load(), cfg.TimingEnabled.Load()
+	return func(p string, shape *intelligence.Shape) {
+		if p == intelligence.PostureEvolve && shape != nil && morph.ValidShapingProfile(shape.Profile) {
+			// An evolving shape: padding profile and timing variation chosen
+			// by Intelligence, all on the sending side.
+			cfg.V64ShapingProfile.Store(shape.Profile)
+			cfg.TimingJitterUS.Store(min(shape.JitterUS, morph.MaxTimingJitterUS))
+			cfg.TimingGapUS.Store(min(shape.GapUS, morph.MaxTimingGapUS))
+			cfg.TimingEnabled.Store(true)
+			return
+		}
+		cfg.TimingGapUS.Store(gap)
+		cfg.TimingEnabled.Store(timing)
+		switch p {
+		case intelligence.PostureDiversity:
+			cfg.V64ShapingProfile.Store(uint32(morph.ShapingDiversity))
+			j := jitter * 2
+			if j < 800 {
+				j = 800
+			}
+			if j > morph.MaxTimingJitterUS {
+				j = morph.MaxTimingJitterUS
+			}
+			cfg.TimingJitterUS.Store(j)
+		default:
+			cfg.V64ShapingProfile.Store(profile)
+			cfg.TimingJitterUS.Store(jitter)
+		}
+	}
+}

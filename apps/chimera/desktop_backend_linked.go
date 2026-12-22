@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"runtime"
+
+	"chimera.dev/awgadapter"
+)
+
+func configureDesktopBackend(app *appServer, logf func(string, string)) error {
+	manager := awgadapter.NewManager(logf)
+	if runtime.GOOS == "windows" {
+		manager = awgadapter.NewManagerWithoutObservationDefaults(logf)
+	}
+	// An interrupted full-tunnel session (crash, kill or reboot) can leave
+	// resolv.conf pointing at VPN-only resolvers. Repair DNS now rather than
+	// at the next full-tunnel connect.
+	if os.Geteuid() == 0 {
+		if err := awgadapter.RecoverStaleResolver(func(level, format string, args ...any) { logf(level, fmt.Sprintf(format, args...)) }); err != nil {
+			logf("ERROR", "DNS left by an earlier full-tunnel session could not be restored automatically: "+err.Error())
+		}
+	}
+	managed := awgadapter.NewApplicationManager(manager)
+	app.manager, app.backendDone = managed, managed.Wait
+	app.refreshDiagnostics = func(ctx context.Context) error { return managed.Observe(ctx, app.diagnostics.Observe) }
+	app.windowsOrdinaryDesktop = runtime.GOOS == "windows"
+	return nil
+}

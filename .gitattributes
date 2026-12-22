@@ -8,3 +8,8 @@
 *.bat text eol=crlf
 *.png binary
 *.zip binary
+*.cmd -text
+*.ps1 -text
+
+# Preserve published artifact checksums on every host.
+Releases/** -text

@@ -1,15 +1,11 @@
-# Dependency policy
+# Dependencies and toolchain
 
-No dependencies are bundled in the initial public repository. There is no build target yet, so a Go module manifest, dependency cache, vendored source tree or compiler distribution is not required here.
+R24 is a Go 1.27.3 multi-module workspace. The committed `go.work`, module manifests and checksums identify the build inputs. The project keeps module caches, downloaded toolchains and prepared upstream directories out of Git.
 
-## Architectural distinction
+- `tools/prepare_awg.py` verifies and prepares the external AmneziaWG Go backend.
+- `tools/prepare_quic.py` verifies and prepares the pinned quic-go module.
+- The independent core is separated from backend imports by `tools/core_boundary.py`.
+- SDK assembly includes 26 reusable local `chimera.dev` modules. These are not published registry endpoints.
+- The Linux AMD64 developer kit includes verified pinned module archives and Go toolchain inputs for an offline build.
 
-Original Chimera components own application policy and intelligence. Platform and backend adapters preserve independent contracts. External VPN backends are replaceable and separately licensed: the frozen target identifies AmneziaWG as the current external backend, wireguard-go as the required second backend, and Kernel WireGuard as a later backend. Future backends must pass conformance. This is an architectural inventory, not a list of resolved build dependencies.
-
-## Publication requirements
-
-When eligible source is published, preserve its actual dependency manifests and checksums. Document supported toolchain versions, upstream origins, licence obligations and the scope of any bundled libraries. Use a release-specific dependency inventory rather than an invented or historical dependency list.
-
-Do not commit module caches, downloaded toolchains, private dependency credentials or unreviewed upstream archives. Public dependencies should be obtained from their legitimate upstream distributions in accordance with their licences.
-
-The dependency inventory and build documentation should be added alongside the corresponding published source, not used as placeholders for an unavailable build. See [third-party notices](../THIRD-PARTY-NOTICES.md).
+External modules and the Wintun driver retain their upstream licensing. See [licence scope](../LICENSE-SCOPE.md), [third-party notices](../THIRD-PARTY-NOTICES.md) and [licence texts](../THIRD-PARTY-LICENSES.txt). Preserve the module checksums and licensing obligations in every build and distribution.

@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Exercises deploy/linux/chimera-setup.sh against a scratch root with a
+# freshly built chimera-server: install, add-client, status, repeat guards,
+# uninstall and purge. No systemd, firewall or network changes are made.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+scratch="$(mktemp -d)"
+trap 'rm -rf -- "$scratch"' EXIT
+root="$scratch/root"; mkdir "$root"
+go build -o "$scratch/chimera-server" ./apps/chimera/cmd/chimera-server
+setup() { CHIMERA_ROOT="$root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6=2001:db8::7 CHIMERA_EGRESS=eth0 bash deploy/linux/chimera-setup.sh "$@"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+mode() { stat -c %a "$1"; }
+# awg_lines FILE: the AmneziaWG settings in FILE's [Interface], in order.
+awg_lines() { awk '/^\[Peer\]/{exit} /^(Jc|Jmin|Jmax|S[1-4]|H[1-4]|HeaderProtectionKey) = /' "$1"; }
+# check_obfuscation FILE...: every file carries exactly the saved values.
+check_obfuscation() {
+  local f obfs="$root/etc/chimera/obfuscation.conf"
+  [[ -f "$obfs" && $(mode "$obfs") == 600 ]] || fail "obfuscation values missing or not private"
+  [[ $(wc -l < "$obfs") == 12 ]] || fail "obfuscation values incomplete"
+  grep -qE '^HeaderProtectionKey = [0-9a-f]{64}$' "$obfs" || fail "header protection key missing"
+  local s
+  for s in S1 S2 S3 S4; do
+    (( $(awk -v k="$s" '$1 == k {print $3}' "$obfs") >= 12 )) || fail "$s below the header protection nonce"
+  done
+  (( $(awk '$1 == "S4" {print $3}' "$obfs") <= 40 )) || fail "S4 too large for the MTU"
+  for f in "$@"; do
+    [[ "$(awg_lines "$f")" == "$(cat "$obfs")" ]] || fail "AmneziaWG settings in $f differ from the saved values"
+    grep -qx 'MTU = 1380' "$f" || fail "$f keeps the full MTU with obfuscation"
+  done
+}
+
+# Split tunnel first: only the server's tunnel address, IPv6 spares offered.
+setup --binary "$scratch/chimera-server" --split-tunnel > /dev/null
+c1="$root/etc/chimera/clients/client1.conf"
+grep -qx 'AllowedIPs = 10.203.71.1/32' "$c1" || fail "split tunnel AllowedIPs"
+grep -q '^DNS' "$c1" && fail "split tunnel must not set DNS"
+grep -qx 'EndpointPool = 203.0.113.7:4500,203.0.113.7:3478,\[2001:db8::7\]:51820,\[2001:db8::7\]:4500,\[2001:db8::7\]:3478' "$c1" || fail "split endpoint pool"
+grep -q -- '--gateway' "$root/etc/systemd/system/chimera-server.service.d/10-chimera-setup.conf" && fail "split tunnel must not enable the gateway"
+"$scratch/chimera-server" --config "$c1" --check >/dev/null || fail "split client profile rejected"
+setup uninstall --purge >/dev/null
+
+# Default: full tunnel.
+setup --binary "$scratch/chimera-server" > "$scratch/install.log"
+dropin="$root/etc/systemd/system/chimera-server.service.d/10-chimera-setup.conf"
+grep -qx 'AllowedIPs = 0.0.0.0/0' "$c1" || fail "full tunnel AllowedIPs"
+grep -qx 'DNS = 10.203.71.1' "$c1" || fail "full tunnel DNS"
+grep -qx 'ExecStart=/usr/local/sbin/chimera-server --config /etc/chimera/server.conf --interface chimera0 --gateway eth0 --endurance-probe' "$dropin" || fail "gateway ExecStart"
+grep -qx 'ExecStart=' "$dropin" || fail "ExecStart reset"
+grep -qx 'ProtectKernelTunables=false' "$dropin" || fail "forwarding permission"
+grep -q 'delete table inet chimera_ordinary_gateway' "$dropin" || fail "stale gateway cleanup"
+[[ -f "$c1" && $(mode "$c1") == 600 ]] || fail "client profile missing or not private"
+[[ $(mode "$root/etc/chimera/server.conf") == 600 ]] || fail "server.conf not private"
+[[ $(mode "$root/etc/chimera") == 700 ]] || fail "config directory not private"
+[[ $(mode "$root/etc/systemd/system/chimera-server.service.d/10-chimera-setup.conf") == 644 ]] || fail "drop-in mode"
+grep -qx 'Endpoint = 203.0.113.7:51820' "$c1" || fail "primary endpoint"
+grep -qx 'EndpointPool = 203.0.113.7:4500,203.0.113.7:3478' "$c1" || fail "full tunnel endpoint pool (IPv4 spares only)"
+# Autopilot: client transports and credentials, server listeners, firewall.
+grep -qx 'ChimeraAutopilot = on' "$c1" || fail "client Autopilot"
+grep -qx 'AutopilotQUIC = 203.0.113.7:8443' "$c1" || fail "client QUIC transport"
+grep -qx 'AutopilotHTTP3 = 203.0.113.7:443' "$c1" || fail "client HTTP/3 transport"
+grep -qx 'AutopilotTLS = 203.0.113.7:443' "$c1" || fail "client TLS transport"
+# The website disguise (default): devices name the server by its address
+# (so they send no server name) and trust exactly the website certificate.
+grep -qx 'AutopilotServerName = 203.0.113.7' "$c1" || fail "client server name"
+grep -q '^AutopilotSite = ' "$c1" || fail "client website certificate"
+grep -q '^AutopilotSiteKey' "$c1" && fail "website key leaked into a client profile"
+grep -q '^AutopilotKey = ' "$c1" || fail "client certificate key"
+grep -q 'autopilot-pin' "$c1" && fail "pin comment leaked into the profile"
+srv="$root/etc/chimera/server.conf"
+grep -qx 'AutopilotQUIC = 0.0.0.0:8443' "$srv" || fail "server QUIC listener"
+grep -qx 'AutopilotTLS = 0.0.0.0:443' "$srv" || fail "server TLS listener"
+grep -q '^AutopilotSiteKey = ' "$srv" || fail "server website key"
+grep -qx "AutopilotSiteDir = $root/etc/chimera/site" "$srv" || fail "server website folder"
+[[ -s "$root/etc/chimera/site/index.html" ]] || fail "website not generated"
+grep -qi chimera "$root/etc/chimera/site/index.html" && fail "the website names Chimera"
+if command -v openssl >/dev/null; then
+  subject="$(sed -n 's/^AutopilotSite = //p' "$c1" | base64 -d | openssl x509 -inform der -noout -subject -issuer)"
+  grep -qi chimera <<<"$subject" && fail "the website certificate names Chimera: $subject"
+  [[ $(grep -c "CN *= *$(sed -n 's/^AutopilotSite = //p' "$c1" | base64 -d | openssl x509 -inform der -noout -subject | sed 's/.*CN *= *//')" <<<"$subject") == 2 ]] || fail "website certificate is not self-signed: $subject"
+fi
+[[ $(grep -c '^AutopilotClientPins = [0-9a-f]\{64\}$' "$srv") == 1 ]] || fail "server client pin"
+awk '/^\[Peer\]/{exit} /^ChimeraAutopilot/{found=1} END{exit !found}' "$srv" || fail "Autopilot block outside [Interface]"
+[[ $(stat -c %a "$root/etc/chimera/autopilot") == 700 && $(stat -c %a "$root/etc/chimera/autopilot/ca.key") == 600 ]] || fail "Autopilot CA not private"
+grep -q 'udp dport { 51820, 4500, 3478, 8443, 443 } accept' "$root/etc/chimera/firewall.nft" || fail "Autopilot UDP ports"
+grep -q 'tcp dport 443 accept' "$root/etc/chimera/firewall.nft" || fail "Autopilot TCP port"
+grep -q 'redirect to :51820' "$root/etc/chimera/firewall.nft" || fail "spare-port redirect"
+if command -v nft >/dev/null && nft -c -f "$root/etc/chimera/firewall.nft" 2>/dev/null; then echo "nft accepts the generated rules"; fi
+"$scratch/chimera-server" --config "$root/etc/chimera/server.conf" --check >/dev/null || fail "server config check"
+grep -q 'PrivateKey' "$scratch/install.log" || fail "profile not printed"
+"$scratch/chimera-server" --config "$c1" --check >/dev/null || fail "client profile rejected by the profile parser"
+# Post-quantum: one random preshared key per device, the same on both
+# sides, and the exchange address inside the tunnel.
+if ! grep -qx 'ChimeraPQ = true' "$c1" || ! grep -qx 'PQControl = 10.203.71.1:51831' "$c1"; then fail "client post-quantum settings"; fi
+awk '/^\[Peer\]/{exit} /^ChimeraPQ = true$/{a=1} /^PQControl = 10.203.71.1:51831$/{b=1} END{exit !(a&&b)}' "$srv" || fail "server post-quantum settings outside [Interface]"
+psk1="$(sed -n 's/^PresharedKey = //p' "$c1")"
+[[ ${#psk1} == 44 ]] || fail "client preshared key"
+[[ $(grep -c "^PresharedKey = $psk1$" "$srv") == 1 ]] || fail "server and client preshared keys differ"
+grep -q "Post-quantum: on" <(setup status) || fail "status post-quantum line"
+# AmneziaWG obfuscation: one set of random values, the same on both sides.
+check_obfuscation "$srv" "$c1"
+grep -q "Obfuscation:  on" <(setup status) || fail "status obfuscation line"
+grep -q "does not look like WireGuard" "$scratch/install.log" || fail "install does not mention obfuscation"
+
+setup add-client laptop > "$scratch/add.log"
+psk2="$(sed -n 's/^PresharedKey = //p' "$root/etc/chimera/clients/laptop.conf")"
+[[ ${#psk2} == 44 && "$psk2" != "$psk1" ]] || fail "second device preshared key not distinct"
+if [[ $(grep -c "^PresharedKey = " "$srv") != 2 ]] || ! grep -qx "PresharedKey = $psk2" "$srv"; then fail "second device preshared key not enrolled"; fi
+grep -qx 'ChimeraPQ = true' "$root/etc/chimera/clients/laptop.conf" || fail "second device post-quantum settings"
+grep -qx 'Address = 10.203.71.3/24' "$root/etc/chimera/clients/laptop.conf" || fail "second client address"
+grep -qx 'AllowedIPs = 0.0.0.0/0' "$root/etc/chimera/clients/laptop.conf" || fail "add-client keeps full tunnel"
+[[ $(grep -c '^\[Peer\]' "$root/etc/chimera/server.conf") == 2 ]] || fail "second peer not enrolled"
+"$scratch/chimera-server" --config "$root/etc/chimera/server.conf" --check >/dev/null || fail "config check after add-client"
+"$scratch/chimera-server" --config "$root/etc/chimera/clients/laptop.conf" --check >/dev/null || fail "second client profile rejected"
+check_obfuscation "$root/etc/chimera/server.conf" "$root/etc/chimera/clients/laptop.conf"
+setup enable-obfuscation >/dev/null 2>&1 && fail "enable-obfuscation ran on an obfuscated install"
+setup add-client laptop >/dev/null 2>&1 && fail "duplicate client accepted"
+setup add-client 'bad name' >/dev/null 2>&1 && fail "invalid client name accepted"
+grep -q 'Clients:      client1 laptop' <<<"$(setup status)" || fail "status"
+grep -q 'Mode:         full tunnel (internet via eth0' <<<"$(setup status)" || fail "status mode"
+grep -q 'Autopilot:    on (.*2 device certificate' <<<"$(setup status)" || fail "status Autopilot"
+grep -q 'Disguise:     on' <<<"$(setup status)" || fail "status disguise"
+grep -q '^AutopilotSite = ' "$root/etc/chimera/clients/laptop.conf" || fail "second client website certificate"
+[[ $(grep -c '^AutopilotSiteKey' "$root/etc/chimera/server.conf") == 1 ]] || fail "website lines duplicated"
+[[ $(sed -n 's/^AutopilotClientPins = //p' "$root/etc/chimera/server.conf" | tr ',' '\n' | grep -c .) == 2 ]] || fail "add-client pin not added"
+grep -qx 'ChimeraAutopilot = on' "$root/etc/chimera/clients/laptop.conf" || fail "second client Autopilot"
+[[ $(grep -c '^ChimeraAutopilot' "$root/etc/chimera/server.conf") == 1 ]] || fail "Autopilot block duplicated"
+setup --binary "$scratch/chimera-server" >/dev/null 2>&1 && fail "second install accepted"
+
+setup uninstall >/dev/null
+[[ ! -e "$root/usr/local/sbin/chimera-server" && ! -e "$root/etc/systemd/system/chimera-server.service" ]] || fail "uninstall left files"
+[[ -f "$c1" ]] || fail "uninstall without --purge removed keys"
+setup --binary "$scratch/chimera-server" >/dev/null 2>&1 && fail "install over kept keys accepted"
+setup uninstall --purge >/dev/null
+[[ -z "$(find "$root" -type f)" ]] || fail "purge left files"
+
+# A domain names the certificate and site, and devices send it as the name.
+setup --binary "$scratch/chimera-server" --domain www.example.org > /dev/null
+grep -qx 'AutopilotServerName = www.example.org' "$c1" || fail "domain server name"
+grep -q 'www.example.org' "$root/etc/chimera/site/index.html" || fail "site not named after the domain"
+"$scratch/chimera-server" --config "$c1" --check >/dev/null || fail "domain client profile rejected"
+"$scratch/chimera-server" --config "$root/etc/chimera/server.conf" --check >/dev/null || fail "domain server config check"
+setup uninstall --purge >/dev/null
+setup --binary "$scratch/chimera-server" --domain 'bad domain' >/dev/null 2>&1 && fail "invalid domain accepted"
+
+# --no-disguise keeps the client-certificate carriers; enable-disguise turns
+# the website disguise on later and updates every saved device profile.
+setup --binary "$scratch/chimera-server" --no-disguise > /dev/null
+grep -Eq '^AutopilotServerName = chimera-[0-9a-f]{12}$' "$c1" || fail "no-disguise server name"
+grep -q '^AutopilotSite' "$c1" "$root/etc/chimera/server.conf" && fail "no-disguise wrote website lines"
+"$scratch/chimera-server" --config "$c1" --check >/dev/null || fail "no-disguise client profile rejected"
+grep -q 'Disguise:     off' <<<"$(setup status)" || fail "status disguise off"
+setup add-client phone > /dev/null
+pin_before="$(sed -n 's/^AutopilotCert = //p' "$root/etc/chimera/clients/phone.conf")"
+setup enable-disguise > /dev/null || fail "enable-disguise"
+for c in "$c1" "$root/etc/chimera/clients/phone.conf"; do
+  grep -qx 'AutopilotServerName = 203.0.113.7' "$c" || fail "enable-disguise server name in $c"
+  [[ $(grep -c '^AutopilotSite = ' "$c") == 1 ]] || fail "enable-disguise website certificate in $c"
+  "$scratch/chimera-server" --config "$c" --check >/dev/null || fail "enable-disguise profile $c rejected"
+  [[ $(mode "$c") == 600 ]] || fail "enable-disguise profile $c not private"
+done
+[[ "$(sed -n 's/^AutopilotCert = //p' "$root/etc/chimera/clients/phone.conf")" == "$pin_before" ]] || fail "enable-disguise changed a device certificate"
+grep -q '^AutopilotSiteKey = ' "$root/etc/chimera/server.conf" || fail "enable-disguise server website key"
+[[ -s "$root/etc/chimera/site/index.html" ]] || fail "enable-disguise website"
+"$scratch/chimera-server" --config "$root/etc/chimera/server.conf" --check >/dev/null || fail "enable-disguise server config"
+grep -q 'Disguise:     on' <<<"$(setup status)" || fail "status disguise after enable"
+setup enable-disguise >/dev/null 2>&1 && fail "enable-disguise ran twice"
+setup add-client tablet > /dev/null
+grep -q '^AutopilotSite = ' "$root/etc/chimera/clients/tablet.conf" || fail "add-client after enable-disguise"
+setup uninstall --purge >/dev/null
+
+# --no-obfuscation leaves it off; enable-obfuscation turns it on later for
+# the server and every saved device profile.
+setup --binary "$scratch/chimera-server" --no-obfuscation > /dev/null
+[[ -e "$root/etc/chimera/obfuscation.conf" ]] && fail "no-obfuscation saved values"
+[[ -z "$(awg_lines "$c1")$(awg_lines "$root/etc/chimera/server.conf")" ]] || fail "no-obfuscation wrote AmneziaWG settings"
+if ! grep -qx 'MTU = 1420' "$c1" || ! grep -qx 'MTU = 1420' "$root/etc/chimera/server.conf"; then fail "no-obfuscation changed the MTU"; fi
+grep -q "Obfuscation:  off" <(setup status) || fail "status obfuscation off"
+setup add-client phone > /dev/null
+setup enable-obfuscation > "$scratch/obfs.log" || fail "enable-obfuscation"
+grep -q "show-client" "$scratch/obfs.log" || fail "enable-obfuscation does not say to import the profiles"
+check_obfuscation "$root/etc/chimera/server.conf" "$c1" "$root/etc/chimera/clients/phone.conf"
+for c in "$root/etc/chimera/server.conf" "$c1" "$root/etc/chimera/clients/phone.conf"; do
+  "$scratch/chimera-server" --config "$c" --check >/dev/null || fail "enable-obfuscation file $c rejected"
+  [[ $(mode "$c") == 600 ]] || fail "enable-obfuscation file $c not private"
+done
+[[ -z "$(find "$root/etc/chimera" -name '*.next' -o -name '*.obfs')" ]] || fail "enable-obfuscation left temporary files"
+grep -q "Obfuscation:  on" <(setup status) || fail "status obfuscation after enable"
+setup enable-obfuscation >/dev/null 2>&1 && fail "enable-obfuscation ran twice"
+setup add-client tablet > /dev/null
+check_obfuscation "$root/etc/chimera/clients/tablet.conf"
+setup uninstall --purge >/dev/null
+
+# A DNS-name endpoint gets no spare list (EndpointPool needs a literal IP).
+setup --binary "$scratch/chimera-server" --endpoint vpn.example.org > /dev/null
+grep -qx 'Endpoint = vpn.example.org:51820' "$c1" || fail "DNS endpoint"
+grep -q '^EndpointPool' "$c1" && fail "DNS endpoint must not get a pool"
+grep -q '^ChimeraAutopilot' "$c1" && fail "DNS endpoint must not get Autopilot"
+"$scratch/chimera-server" --config "$c1" --check >/dev/null || fail "DNS-name client profile rejected"
+setup uninstall --purge >/dev/null
+echo "server setup script: all checks passed"

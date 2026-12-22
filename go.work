@@ -1,0 +1,67 @@
+go 1.27.3
+
+use (
+	./apps/chimera
+	./apps/chimera/offline
+	./chimera-core/configengine
+	./chimera-core/coreruntime
+	./chimera-core/contracts
+	./chimera-core/controller
+	./chimera-core/dataplaneengine
+	./chimera-core/devicepolicy
+	./chimera-core/enduranceanalysis
+	./chimera-core/genomeengine
+	./chimera-core/mobilityengine
+	./chimera-core/morphengine
+	./chimera-core/peerstate
+	./chimera-core/pq
+	./chimera-core/releaseverify
+	./chimera-core/resourcemonitor
+	./chimera-core/transportcontrol
+	./chimera-core/winstartup
+	./integration/awg
+	./integration/awg/configcompat
+	./platform/configstorefs
+	./platform/resourceprobe
+	./transport/door
+	./transport/netguard
+	./transport/platform
+	./transport/quicbridge
+	./transport/tlsbridge
+	./transport/winsecret
+)
+
+replace (
+	chimera.dev/awgadapter v0.0.0 => ./integration/awg
+	chimera.dev/configengine v0.8.259-dev.1 => ./chimera-core/configengine
+	chimera.dev/contracts v0.8.259-dev.1 => ./chimera-core/contracts
+	chimera.dev/controller v0.0.0 => ./chimera-core/controller
+	chimera.dev/dataplaneengine v0.8.259-dev.1 => ./chimera-core/dataplaneengine
+	chimera.dev/devicepolicy v0.8.259-dev.1 => ./chimera-core/devicepolicy
+	chimera.dev/genomeengine v0.8.274-dev.1 => ./chimera-core/genomeengine
+	chimera.dev/mobilityengine v0.8.259-dev.1 => ./chimera-core/mobilityengine
+	chimera.dev/morphengine v0.8.274-dev.1 => ./chimera-core/morphengine
+	chimera.dev/peerstate v0.8.259-dev.1 => ./chimera-core/peerstate
+	chimera.dev/pq v0.0.0 => ./chimera-core/pq
+	chimera.dev/enduranceanalysis v0.0.0 => ./chimera-core/enduranceanalysis
+	chimera.dev/platform v0.0.0 => ./transport/platform
+	chimera.dev/quicbridge v0.0.0 => ./transport/quicbridge
+	chimera.dev/transportcontrol v0.8.259-dev.1 => ./chimera-core/transportcontrol
+	chimera.dev/winsecret v0.8.259-dev.1 => ./transport/winsecret
+)
+
+replace chimera.dev/tlsbridge v0.0.0 => ./transport/tlsbridge
+
+replace chimera.dev/resourcemonitor v0.0.0 => ./chimera-core/resourcemonitor
+
+replace chimera.dev/resourceprobe v0.0.0 => ./platform/resourceprobe
+
+replace chimera.dev/platform/configstorefs v0.0.0 => ./platform/configstorefs
+
+replace chimera.dev/releaseverify v0.0.0 => ./chimera-core/releaseverify
+
+replace chimera.dev/winstartup v0.0.0 => ./chimera-core/winstartup
+
+replace chimera.dev/awgadapter/configcompat v0.0.0 => ./integration/awg/configcompat
+
+replace chimera.dev/chimeraapp/offline v0.0.0 => ./apps/chimera/offline

@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Builds the release packages when a version tag (v1.0.0, ...) is pushed:
+# the Windows and Linux apps and the Linux server, for amd64 and arm64, with
+# one SHA256SUMS file, and publishes them as a draft GitHub release to review.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+  GOPROXY: https://proxy.golang.org
+  GOSUMDB: sum.golang.org
+
+jobs:
+  packages:
+    name: Build and publish packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          check-latest: false
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - name: Check the tag matches VERSION
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          want="v$(tr -d '[:space:]' < VERSION)"
+          [ "$GITHUB_REF_NAME" = "$want" ] || { echo "tag $GITHUB_REF_NAME does not match VERSION ($want)"; exit 1; }
+      - name: Prepare the verified AmneziaWG and quic-go modules
+        run: |
+          go mod download all
+          python3 -B tools/prepare_awg.py
+          python3 -B tools/prepare_quic.py
+      - name: Build packages
+        run: |
+          for arch in amd64 arm64; do
+            tools/ci/package-server.sh dist "$arch"
+            tools/ci/package-app.sh dist windows "$arch"
+            tools/ci/package-app.sh dist linux "$arch"
+          done
+          python3 -B tools/ci/package-extras.py dist
+          cd dist
+          sha256sum ./*.tar.gz ./*.zip | sed 's# \./# #' > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish a draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Chimera $GITHUB_REF_NAME" --notes "See docs/ENGINEERING-LOG.md for what changed." \
+            dist/*.tar.gz dist/*.zip dist/SHA256SUMS
+      - name: Keep the packages as a workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: chimera-packages
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS

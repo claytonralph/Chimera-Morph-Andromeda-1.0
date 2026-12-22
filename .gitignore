@@ -1,36 +1,26 @@
-# Generated output and local build artefacts
-/bin/
-/dist/
-/build/
-/out/
-*.exe
-*.dll
-*.so
-*.dylib
-*.test
-*.prof
-coverage.out
-
-# Local toolchains and caches
-/.cache/
-/.go-cache/
-/.gomodcache/
-/toolchains/
-
-# Local configuration and credentials
+# Local credentials and machine-specific secrets
 .env
-.env.*
-!.env.example
-*.pem
+.env.local
 *.key
 *.p12
 *.pfx
-/secrets/
-/local/
-*.log
-
-# Editor and OS files
-.vscode/
-.idea/
+# Local generated output
+/dist/
+/out/
+/build-output/
+*.exe
+# Binaries from `go build` inside the tree
+/chimeraapp
+/apps/chimera/chimeraapp
+/apps/chimera/chimera
+/apps/chimera/cmd/chimera-server/chimera-server
+*.test
+__pycache__/
+*.pyc
 .DS_Store
 Thumbs.db
+# Private local artefacts
+*.pem
+*.ovpn
+*.prof
+*.log

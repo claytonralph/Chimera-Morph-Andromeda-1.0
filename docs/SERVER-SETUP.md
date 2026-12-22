@@ -1,0 +1,332 @@
+# Chimera server: one-command setup
+
+Set up a Chimera VPN server on a fresh Linux VPS with one command, then
+connect from the Chimera app by pressing ON.
+
+## What you need
+
+- A Linux VPS with systemd and TUN enabled (Debian 11+, Ubuntu 20.04+,
+  Fedora, Rocky/Alma 9 and similar; x86-64 or ARM64). Some providers have a
+  "TUN/TAP" switch in their control panel.
+- Root access (`sudo`).
+
+## Install
+
+Copy the server package to the VPS and run the setup script:
+
+```sh
+tar xzf chimera-server-*-linux-amd64.tar.gz
+cd chimera-server-*-linux-amd64
+sudo bash chimera-setup.sh
+```
+
+From a source checkout with Go 1.27.3 installed, the same command builds the
+server first:
+
+```sh
+sudo bash deploy/linux/chimera-setup.sh
+```
+
+The script:
+
+1. checks the server (systemd, TUN, iproute2, nftables; it installs
+   nftables with apt or dnf if it is missing),
+2. finds the server's public address (IPv4, plus IPv6 when it has one),
+3. creates the server keys, the first device's keys and the server
+   configuration, with every Chimera engine on, plus a private certificate
+   authority for Autopilot (`/etc/chimera/autopilot`, root only) that gives
+   the server and each device its own certificate,
+4. opens UDP 51820 plus two spare ports, 4500 and 3478, which are
+   redirected to 51820 (a spare port that another service already uses is
+   skipped), and the Chimera Autopilot transports: QUIC on UDP 8443, HTTP/3
+   on UDP 443 and padded TLS on TCP 443, all three disguised as an ordinary
+   website (see "Website disguise" below),
+5. turns on full tunnel: forwarding and NAT from the tunnel to the
+   server's internet interface, and a DNS relay on the tunnel address
+   10.203.71.1,
+6. turns on post-quantum protection: every device gets its own random
+   256-bit preshared key, and the server answers the hybrid ML-KEM-768 +
+   X25519 key renewal on 10.203.71.1:51831, reachable only inside the
+   tunnel (nothing to open in a cloud firewall),
+7. turns on AmneziaWG obfuscation with values random to this server (see
+   "AmneziaWG obfuscation" below),
+8. installs and starts the `chimera-server` systemd service,
+9. prints the device profile, and a QR code too if `qrencode` is installed.
+
+At the end you see something like:
+
+```
+----- Chimera profile: client1 -----
+[Interface]
+PrivateKey = …
+Address = 10.203.71.2/24
+MTU = 1420
+DNS = 10.203.71.1
+ChimeraAutopilot = on
+AutopilotServerName = 203.0.113.7
+AutopilotCA = …
+AutopilotCert = …
+AutopilotKey = …
+AutopilotQUIC = 203.0.113.7:8443
+AutopilotHTTP3 = 203.0.113.7:443
+AutopilotTLS = 203.0.113.7:443
+
+[Peer]
+PublicKey = …
+Endpoint = 203.0.113.7:51820
+EndpointPool = 203.0.113.7:4500,203.0.113.7:3478
+AllowedIPs = 0.0.0.0/0
+PersistentKeepalive = 25
+----- end of profile -----
+```
+
+On your computer, open Chimera, go to **Servers**, add this profile and
+press **ON**.
+
+**Full tunnel and kill switch.** With this profile all of the device's
+internet traffic and its DNS go through Chimera. While the tunnel is on, the
+app blocks every other path (nftables on Linux; on Windows the installed
+firewall lockdown, or Chimera's own WFP filters when the app runs without
+the installer). If the tunnel drops, the internet stays blocked until the
+tunnel is back or you press **OFF**. IPv6 is blocked on the device while the
+full tunnel is on, because the tunnel carries IPv4 only.
+
+**Chimera Autopilot and Intelligence.** The app chooses the transport by
+itself. Chimera Intelligence watches what happens to the tunnel (which
+transports connect, how long connections live before they are cut, the loss
+and round-trip time of a small probe every two seconds, TLS resets) and reads
+the adversary from it: a blocked port, plain VPN traffic being recognised,
+QUIC blocked, all UDP blocked, TLS interference, throttling, a network that
+cuts every connection after a fixed time, or the server being unreachable.
+Each reading comes with a confidence and the evidence behind it. Autopilot
+then acts on it:
+
+- tries the spare ports before leaving direct UDP;
+- **races** the disguised transports (QUIC, HTTP/3, padded TLS) at the same
+  time and keeps the first that connects, instead of trying them one by one;
+- runs **active checks** after a failure: is this device's own network up,
+  and does a plain TCP connection to the server open? That separates "your
+  Wi-Fi dropped" (nothing is held against any transport), "the server's
+  address is blocked", "TLS is being cut" and "traffic inside the
+  connection is being inspected";
+- keeps a **warm standby**: every few minutes it quietly checks that the
+  next-best transport still connects;
+- moves to a fresh connection just before a learned kill timer fires, and
+  every now and then skips one move on purpose to check the timer is real
+  (dropping it if the connection survives);
+- leaves a throttled transport for a better one;
+- turns Morph's shape and timing variation up while an adversary is active;
+- randomises its own timing (rotations, probes, retries, checks), so Chimera
+  itself forms no regular pattern a censor could learn.
+
+It notices a block within about 20 seconds, tries the faster transports
+again after ten stable minutes, and remembers per network what it learned
+(the file stores only salted hashes and counts) so the next connection starts
+on what works. The tunnel, full tunnel and kill switch stay up throughout.
+The home screen and Settings > Features show what it thinks and does.
+
+**Failover needs no setup.** `EndpointPool` lists the spare ports (and, in
+split-tunnel mode, the IPv6 address). If the network you are on blocks the main port, or the
+server's IPv4 route fails, the app switches to a spare endpoint by itself.
+It keeps the switch only after an authenticated handshake confirms it.
+
+If your provider has its own firewall (AWS security groups, a cloud
+firewall, etc.), allow the same ports there: UDP 51820, 4500, 3478, 8443
+and 443, and TCP 443. The script cannot change those.
+
+## More devices
+
+Give every device its own profile:
+
+```sh
+sudo bash chimera-setup.sh add-client laptop
+sudo bash chimera-setup.sh add-client phone
+```
+
+Each command enrols the new device, restarts the service (connected devices
+reconnect within seconds) and prints the new profile. Profiles are kept in
+`/etc/chimera/clients/` and are readable by root only. To print one again:
+
+```sh
+sudo bash chimera-setup.sh show-client laptop
+```
+
+## Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--port N` | 51820 | main UDP port |
+| `--spare-ports "A B"` | `"4500 3478"` | spare UDP ports redirected to the main port (use `""` for none) |
+| `--endpoint HOST` | detected | address the devices connect to: an IP, or a DNS name (a DNS name gets no spare-endpoint list; point the name at a new address instead) |
+| `--client NAME` | client1 | name of the first device |
+| `--binary PATH` | package or source build | use a specific chimera-server binary |
+| `--no-firewall` | off | do not open ports; you manage the firewall yourself |
+| `--split-tunnel` | off | devices reach only the server (AllowedIPs 10.203.71.1/32): no forwarding, NAT or VPN DNS |
+| `--no-autopilot` | off | direct UDP and spare ports only; no QUIC, HTTP/3 or TLS listeners and no certificates |
+| `--domain NAME` | none | a domain that points at the server: the website certificate and site are named after it, and devices send it as the server name (without it they send none) |
+| `--site-dir DIR` | `/etc/chimera/site` | folder of the website's files |
+| `--no-disguise` | off | the older Autopilot carriers that demand a client certificate (easy for a censor to spot) |
+| `--no-obfuscation` | off | no AmneziaWG obfuscation: direct UDP traffic looks like WireGuard |
+
+Autopilot needs a literal IPv4 endpoint; with a DNS-name `--endpoint` it
+stays off. A spare port cannot be 8443 or 443 while Autopilot is on.
+
+The internet interface is taken from the server's default route. If the
+server has none, or more than one, set it with `CHIMERA_EGRESS=eth0`.
+`add-client` keeps the mode chosen at install time.
+
+## Intelligence round 4
+
+Four more things the app now does by itself, all reported in plain words in
+its status line:
+
+- **Picks transports by their odds, not just their average.** When it has a
+  choice (a failover race, a periodic retry, a standby check), it draws each
+  transport's chance of success from what it knows. Transports it knows
+  little about still get tried, and over time it learns which working
+  transport is really best on each network.
+- **Notices speed caps.** It measures real download throughput. A download
+  held to a flat ceiling far below what the same transport has carried on
+  this network, with queues building behind the limit, reads as a speed cap,
+  and it moves to a transport the cap does not catch. If every transport is
+  held to the same ceiling, the network itself is slow and it stays put.
+- **Notices slow decline.** Round trips or loss creeping up over a few
+  minutes make it check the next transport early, before anything breaks.
+- **Evolves its traffic shape.** When the network seems to classify traffic
+  (inspection, or throttling that no speed cap explains), Morph's padding and
+  timing become a small population of variants. Variants that keep
+  connections alive longest are kept and mutated, the rest are dropped, and
+  the results are remembered per network. All of this is on the sending side
+  and needs nothing from the server.
+
+## Website disguise
+
+To anyone who is not one of your devices, the Autopilot ports are an
+ordinary website: TCP 443 serves it over HTTPS (HTTP/2 and HTTP/1.1), and
+UDP 443 and UDP 8443 serve it over HTTP/3. Check it from any computer:
+`curl -k https://YOUR-SERVER/`.
+
+- **Certificate:** self-signed and named after the machine (or your
+  `--domain`), like the certificate a fresh web-server install makes. It
+  does not mention Chimera.
+- **Pages:** a small site generated for this server, different on every
+  install, in `/etc/chimera/site`. Replace them with your own static files
+  whenever you like (keep an `index.html`). No restart is needed.
+- **Devices:** they connect like a browser. On TCP 443 the handshake is
+  Chrome's, byte for byte (JA4 `t13i1515h2_8daaf6152771_d8a2da3f94cd`,
+  Chrome 133–144's fingerprint, as for a bare IP address). They send no
+  server name (or your domain), offer the usual web protocols and present
+  no client certificate. Any number of your devices can use the TLS
+  fallback at once. Only once the encrypted connection is up does a device prove
+  who it is, by signing a value tied to that exact connection with its own
+  device key. A signature from one connection is worthless on any other, so
+  replaying recorded traffic proves nothing.
+- **Visitors and censors:** anything that is not a valid proof gets the
+  website: a browser, a crawler, a probe sending junk, or a replay. Plain
+  HTTP sent to port 443 gets the same 400 answer as from any Go web server.
+
+A server installed before the disguise existed (or with `--no-disguise`)
+gets it in place, keeping every device certificate:
+
+```sh
+sudo bash chimera-setup.sh enable-disguise        # optional: --domain NAME
+sudo bash chimera-setup.sh show-client client1    # import each updated profile again
+```
+
+What this does not hide: the handshake fingerprint of the QUIC and HTTP/3
+transports (Go's QUIC library, not Chrome's; only TCP 443 copies Chrome),
+the fact that the Chrome version copied is from early to mid 2026 rather
+than the very latest, and the traffic pattern of a long-lived connection.
+Padded TLS and Morph reduce the last.
+
+## AmneziaWG obfuscation
+
+Plain WireGuard is easy to recognise on the wire: every packet starts with
+its message type (1, 2, 3 or 4) and the handshake messages always have the
+same sizes (148 and 92 bytes). Setup turns on AmneziaWG's obfuscation with
+values chosen at random for each server:
+
+- **Junk:** before each handshake a device sends a few packets of random
+  bytes and random size (`Jc`, `Jmin`, `Jmax`).
+- **Handshake padding:** the handshake messages get random padding
+  (`S1`, `S2`, `S3`), so their sizes are different on every server.
+- **Headers:** each message type starts with a random value from its own
+  range (`H1` to `H4`) in place of 1, 2, 3 and 4.
+- **Data padding:** every data packet, keepalives included, starts with
+  16 to 40 random bytes (`S4`). A keepalive is no longer WireGuard's
+  telltale 32-byte packet.
+- **Header protection (AmneziaWG 2.0):** with a random 256-bit key
+  (`HeaderProtectionKey`), each handshake message after its padding, and
+  each data packet's header (type, receiver and counter), is encrypted with
+  ChaCha20, using the first 12 random padding bytes as the nonce. No field
+  of a packet is readable on the wire. (This is why `S1` to `S4` are at
+  least 12.)
+
+The server and its devices share the values (`/etc/chimera/obfuscation.conf`,
+root only); every profile setup prints carries them. The server ignores
+plain WireGuard, so a censor probing it with a standard WireGuard handshake
+gets no answer. Because of the data padding, obfuscated profiles use an MTU
+of 1380 (1420 without obfuscation), so full-size packets still fit a
+1500-byte path. The QUIC, HTTP/3 and TLS transports carry the same
+obfuscated packets inside.
+
+A server installed before this existed (or with `--no-obfuscation`) gets it
+with one command. Devices with an old profile cannot connect afterwards,
+so import each updated profile:
+
+```sh
+sudo bash chimera-setup.sh enable-obfuscation
+sudo bash chimera-setup.sh show-client client1    # import each updated profile again
+```
+
+What this does not hide: all keepalives of one server have the same size
+(32 bytes plus that server's `S4`), and the traffic pattern of a long-lived
+connection. Morph's padding and timing reduce the second.
+
+## Status and removal
+
+```sh
+sudo bash chimera-setup.sh status
+sudo journalctl -u chimera-server -f
+sudo bash chimera-setup.sh uninstall           # keeps keys and profiles
+sudo bash chimera-setup.sh uninstall --purge   # deletes keys and profiles too
+```
+
+## What it changes on the server
+
+Only Chimera's own resources are created, and `uninstall` removes them all:
+
+- `/usr/local/sbin/chimera-server`
+- `/etc/systemd/system/chimera-server.service` plus the drop-in
+  `chimera-server.service.d/10-chimera-setup.conf`
+- `/etc/chimera/` (server configuration, setup settings, the firewall rule
+  file, device profiles, the AmneziaWG obfuscation values, `autopilot/` with
+  the Autopilot CA key, the website certificate and the list of device
+  certificate pins, and `site/` with the website's pages)
+- the nftables table `inet chimera_setup`. The service loads it when it
+  starts and deletes it when it stops. When ufw or firewalld is active, the
+  same ports are allowed there too.
+
+- in full-tunnel mode, the nftables table `inet chimera_ordinary_gateway`
+  (NAT and forwarding for the tunnel network only; private and special-use
+  destinations stay blocked) and IPv4 forwarding. The server creates them
+  when it starts and removes them when it stops; a stale table left by a
+  crash is deleted before the next start. After a crash, IPv4 forwarding
+  can stay on until the next clean start or stop.
+
+In split-tunnel mode the server leaves IP forwarding, NAT, DNS and the
+default route alone.
+
+## Building the server package
+
+```sh
+go mod download all
+python3 -B tools/prepare_awg.py
+python3 -B tools/prepare_quic.py
+tools/ci/package-server.sh dist amd64     # or arm64
+```
+
+This produces `dist/chimera-server-<version>-linux-<arch>.tar.gz` with the
+binary, the setup script, the systemd unit, this README, the licence files
+and `SHA256SUMS.txt`. Before using the binary, the setup script checks it
+against `SHA256SUMS.txt`.

@@ -1,13 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — R24 source publication
 
-### Public repository preparation
+- Publish the complete R24 codebase for Windows and Linux clients, Linux server, independent core, transports, platform components and AmneziaWG adapter.
+- Consolidate release engineering for AMD64/ARM64 applications and servers, complete source, SDK and offline developer kit.
+- Correct Windows installer architecture selection, package inventory and release gate handling; prevent host-package side effects in scratch-root setup.
+- Retain the supplied R24 Go implementation unchanged and preserve the licence/hash map and upstream notices.
+- Add source architecture, release evidence, updated project documentation and original project graphics.
 
-- Establish the public documentation and project policies.
-- Record architecture principles and publication status.
-- Define contribution, dependency, security and release expectations.
-- Refresh the README with badges, an architecture diagram and summary tables.
-- Add an architecture discussion issue template, issue chooser, CODEOWNERS and a documentation link check.
-
-No application source or binary release is included in this stage. Version 1.0 has not been released.
+Native qualification, signing and binary publication are outstanding. See the [local evidence](docs/R24-LOCAL-QUALIFICATION.md) and [release qualification](docs/RELEASE-QUALIFICATION.md).
