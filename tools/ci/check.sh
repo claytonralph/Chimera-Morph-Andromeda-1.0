@@ -36,11 +36,12 @@ section() { printf '\n==== %s ====\n' "$1"; }
 # Every package of every module listed in go.work that has Go files for the
 # given GOOS (some server and launcher packages are Linux-only).
 packages_for() {
-  # shellcheck disable=SC2046  # one argument per module pattern is intended
-  local patterns
-  patterns="$(go list -m -f '{{.Dir}}/...')" || return 1
-  [[ -n "$patterns" ]] || return 1
-  GOOS="$1" go list -f '{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' $patterns
+  local pattern_list
+  local -a patterns
+  pattern_list="$(go list -m -f '{{.Dir}}/...')" || return 1
+  [[ -n "$pattern_list" ]] || return 1
+  mapfile -t patterns <<< "$pattern_list"
+  GOOS="$1" go list -f '{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' "${patterns[@]}"
 }
 # Capture command status explicitly: process substitution otherwise hides a
 # failed go list and can produce an empty, falsely green quality gate.
