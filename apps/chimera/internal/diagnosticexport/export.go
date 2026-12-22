@@ -17,7 +17,7 @@ import (
 )
 
 // Write validates the complete bundle before staging it. A pinned directory
-// and atomic no-replace link prevent exposing a partial destination. The
+// and atomic no-replace publication prevent exposing a partial destination. The
 // caller must select a trusted local parent directory.
 func Write(path string, collector interface{ WriteBundle(io.Writer) error }) error {
 	if collector == nil || path == "" {
@@ -32,7 +32,7 @@ func Write(path string, collector interface{ WriteBundle(io.Writer) error }) err
 		return errors.New("diagnostic bundle validation failed")
 	}
 	dir, slot := filepath.Dir(path), filepath.Base(path)
-	if slot == "." || slot == ".." || slot == string(os.PathSeparator) {
+	if slot == "." || slot == ".." || slot == string(os.PathSeparator) || !validSlot(slot) {
 		return errors.New("invalid diagnostic destination")
 	}
 	root, err := os.OpenRoot(dir)
@@ -58,6 +58,11 @@ func Write(path string, collector interface{ WriteBundle(io.Writer) error }) err
 		return errors.New("diagnostic staging unavailable")
 	}
 	defer root.Remove(stage)
+	staged, statErr := f.Stat()
+	if statErr != nil || !staged.Mode().IsRegular() {
+		_ = f.Close()
+		return errors.New("diagnostic staging unavailable")
+	}
 	n, writeErr := f.Write(safe)
 	if n != len(safe) && writeErr == nil {
 		writeErr = io.ErrShortWrite
@@ -65,18 +70,30 @@ func Write(path string, collector interface{ WriteBundle(io.Writer) error }) err
 	if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
 		return errors.New("diagnostic staging failed")
 	}
-	if err := root.Link(stage, slot); err != nil {
-		return errors.New("diagnostic publication refused")
+	if err := publish(root, d, stage, slot); err != nil {
+		return err
 	}
-	if err := root.Remove(stage); err != nil {
-		return errors.New("diagnostic published; staging cleanup uncertain")
+	// Check the identity, bytes, and platform-specific durability of the
+	// exact published object, rather than trusting a second path lookup.
+	// Use a bounded read to prevent unexpected file growth during readback.
+	published, err := root.OpenFile(slot, publishedReadFlags, 0)
+	if err != nil {
+		return errors.New("diagnostic publication readback uncertain")
 	}
-	if err := d.Sync(); err != nil {
+	defer published.Close()
+	info, err := published.Stat()
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(staged, info) || info.Size() != int64(len(safe)) {
+		return errors.New("diagnostic publication identity uncertain")
+	}
+	if err := syncPublished(published); err != nil {
 		return errors.New("diagnostic publication durability uncertain")
 	}
-	readback, err := root.ReadFile(slot)
+	readback, err := io.ReadAll(io.LimitReader(published, int64(len(safe))+1))
 	if err != nil || !bytes.Equal(readback, safe) {
 		return errors.New("diagnostic publication readback uncertain")
+	}
+	if err := published.Close(); err != nil {
+		return errors.New("diagnostic publication close uncertain")
 	}
 	return nil
 }

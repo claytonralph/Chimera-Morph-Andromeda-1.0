@@ -43,11 +43,11 @@ The core owns application and connection policy. Carriers, operating-system adap
 | Go SDK | 26 modules | 45 packages | Reusable local workspace modules |
 | Developer kit | Linux AMD64 | — | Source, SDK, Go toolchain and pinned offline dependencies |
 
-**Version 1.0.0 (R24): build-complete candidate.** The [release folder](Releases/v1.0.0/RELEASE-NOTES.md) contains the six application/server builds, full source, SDK, split developer kit, evidence and SHA-256 manifests. Follow the [reconstruction instructions](Releases/v1.0.0/RELEASE-NOTES.md) for the developer kit. Native qualification and signing are pending; a checked-in package folder is not an independently certified or signed release. Track current engineering runs in [GitHub Actions](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions).
+**Version 1.0.0 (R24): build-complete candidate.** The [release folder](Releases/v1.0.0/RELEASE-NOTES.md) contains the six application/server builds, full source, SDK, split developer kit, evidence and SHA-256 manifests. Follow the [reconstruction instructions](Releases/v1.0.0/RELEASE-NOTES.md) for the developer kit. These packages are the original R24 build, not a build of the subsequent native qualification corrections on main. Native qualification, rebuild and signing are pending; a checked-in package folder is not an independently certified or signed release. Track current engineering runs in [GitHub Actions](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions).
 
 ## Local engineering evidence
 
-Build and static-analysis checks passed. Three race-test packages remain outstanding because the local environment denied native socket/netlink operations; no test waiver was applied. Full native VPN acceptance, longer fuzz runs, Windows installer testing and signing are pending. See the [R24 local qualification record](docs/R24-LOCAL-QUALIFICATION.md) and [mandatory release checks](docs/RELEASE-QUALIFICATION.md).
+Original local build and static-analysis checks passed. The first GitHub qualification passed the full 28-target fuzz job, both platforms’ vet and Linux staticcheck, and release integrity; the Linux Genome test and four additional Windows tests failed. See the [native runner findings](docs/R24-RUNNER-FINDINGS.md) for the correction and remaining gates. No test waiver was applied. See the [R24 local qualification record](docs/R24-LOCAL-QUALIFICATION.md) and [mandatory release checks](docs/RELEASE-QUALIFICATION.md).
 
 ## Build from source
 

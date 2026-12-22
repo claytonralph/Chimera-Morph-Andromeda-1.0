@@ -6,8 +6,11 @@ import (
 	"encoding/binary"
 	"net/netip"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
+
+	"chimera.dev/winsecret"
 
 	awgconn "github.com/amnezia-vpn/amneziawg-go/v3/conn"
 )
@@ -96,9 +99,19 @@ func TestAutopilotClientRungConfigs(t *testing.T) {
 	defer files.remove()
 	for _, f := range []string{files.ca, files.cert, files.key} {
 		st, err := os.Stat(f)
-		if err != nil || st.Mode().Perm() != 0o600 {
-			t.Fatalf("credential %s not private: %v", f, err)
+		if err != nil || !st.Mode().IsRegular() {
+			t.Fatalf("credential %s unavailable: %v", f, err)
 		}
+		if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+			t.Fatalf("credential %s not owner-only: %v", f, st.Mode())
+		}
+		// POSIX permission bits do not describe the Windows DACL. Check
+		// the opened handle via the same private-file reader as production.
+		data, err := winsecret.ReadPrivateFile(f, 64<<10)
+		if err != nil || len(data) == 0 {
+			t.Fatalf("credential %s not private/readable: %v", f, err)
+		}
+		clear(data)
 	}
 	for _, rung := range []string{"quic", "http3", "tls"} {
 		rc, err := autopilotClientRungConfig(cfg, rung, files, 40000)

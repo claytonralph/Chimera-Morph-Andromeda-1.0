@@ -50,3 +50,35 @@ func TestTokenBucketOff(t *testing.T) {
 		t.Fatalf("with the bucket off only the hourly budget applies; got %d bytes", got)
 	}
 }
+
+// A small default burst rejects a larger all-or-nothing request; an explicit
+// larger burst can exercise the independent hourly ceiling without bypassing
+// token accounting. Refill cannot replenish the exhausted hourly allowance.
+func TestSmallHourlyBudgetAndExplicitBurst(t *testing.T) {
+	now := time.Unix(1000, 0)
+	for _, capacity := range []uint64{2, 128} {
+		cfg := InterfaceConfig{ChimeraGenome: true, ChimeraHourlyBudget: 128, ChimeraTokenCapacity: capacity, ChimeraTokenRate: 1}
+		device := cfg.EngineConfiguration()
+		var budget genome.HourlyBudget
+		reserve := func(at time.Time, n int) int {
+			return budget.ReserveDevicePolicies(at, n, &device.GenomeHourlyBudget, &device.GenomeTokenCapacity, &device.GenomeTokenRefill)
+		}
+		if capacity == 2 {
+			if got := reserve(now, 16); got != 0 {
+				t.Fatalf("two-byte burst allowed %d bytes", got)
+			}
+			if got := reserve(now, 2); got != 2 {
+				t.Fatalf("small padding request reserved %d bytes", got)
+			}
+			continue
+		}
+		for i := 0; i < 8; i++ {
+			if got := reserve(now, 16); got != 16 {
+				t.Fatalf("reservation %d allowed %d bytes", i, got)
+			}
+		}
+		if got := reserve(now.Add(time.Minute), 16); got != 0 {
+			t.Fatalf("exhausted hourly budget allowed %d bytes after token refill", got)
+		}
+	}
+}

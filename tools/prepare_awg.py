@@ -223,7 +223,18 @@ patch(bind_std, lambda s: replace_once(s,
     "\t\t\t// n == i this copies the slice onto itself.\n"
     "\t\t\tmsgs[n].OOB = append(msgs[n].OOB[:0], msg.OOB[:msg.NN]...)\n"
     "\t\t\tmsgs[n].NN = len(msgs[n].OOB)\n"))
-subprocess.check_call(["gofmt", "-w", str(device), str(send), str(receive), str(peer), str(timers), str(bind_std)])
+# R24 native Windows qualification: an ICMP port-unreachable response to
+# an earlier unconnected UDP send is reported as WSAECONNRESET by Winsock
+# RIO. It is not a permanent receive failure. The completed receive was
+# already requeued, so retry this one status as with oversized datagrams.
+# Go's standard UDP implementation suppresses this notification at socket
+# setup; RIO needs the equivalent handling here. Retain all other errors,
+# shutdown checks, authenticated packet processing and receive recovery.
+bind_windows = dest / "conn" / "bind_windows.go"
+patch(bind_windows, lambda s: replace_once(s,
+    "if windows.Errno(results[0].Status) == windows.WSAEMSGSIZE {",
+    "if status := windows.Errno(results[0].Status); status == windows.WSAEMSGSIZE || status == windows.WSAECONNRESET {"))
+subprocess.check_call(["gofmt", "-w", str(device), str(send), str(receive), str(peer), str(timers), str(bind_std), str(bind_windows)])
 subprocess.check_call(["go", "work", "edit", "-replace=" + MODULE + "@" + VERSION + "=" + dest.as_posix()], cwd=ROOT)
 manifest_path = os.environ.get("CHIMERA_BACKEND_MANIFEST")
 if manifest_path:

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0 — R24 native qualification corrections (source)
+
+- Correct the diagnostic export publication protocol for Windows: no replacement, native write-through move, file identity, flush and bounded readback.
+- Correct the Genome boundary fixture to explicitly configure a burst that can exercise the original 128-byte hourly safety ceiling.
+- Verify Windows credential DACLs with the production verifier rather than POSIX permission bits; isolate the no-owner admission test from the runner's installed WFP state.
+- Keep Winsock RIO receivers alive on asynchronous UDP port-unreachable completion status, including a regression for the closed-relay case.
+- Preserve the original R24 release folder until corrected source passes native qualification and the distributions have been rebuilt.
+
 ## 1.0.0 — R24 source publication
 
 - Publish the complete R24 codebase for Windows and Linux clients, Linux server, independent core, transports, platform components and AmneziaWG adapter.

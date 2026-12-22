@@ -22,4 +22,4 @@ Run GitHub CI after pushing the source, native Windows installer and app checks 
 
 The corrected release workflow builds source, SDK and developer kit as well as binary packages and creates a draft on a matching version tag. Publish only after mandatory gates are cleared.
 
-This record describes the local build batch before public source publication. The public repository also contains documentation, graphics and repository templates added after that batch. The Go source remains byte-identical. Subsequent public-repository CI and source packaging changes are documented separately; this record describes only the original local build batch.
+This record describes the local build batch before public source publication. The public repository also contains documentation, graphics and repository templates added after that batch. The original archives remain byte-identical to this batch. The live source includes subsequent CI, source packaging and native qualification corrections. See [R24 runner findings](R24-RUNNER-FINDINGS.md); this record describes only the original local build batch.

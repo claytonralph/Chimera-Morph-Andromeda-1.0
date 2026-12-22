@@ -24,6 +24,13 @@ func TestTokenBucketDefaultsFollowTheHourlyBudget(t *testing.T) {
 	if cfg.Interface.ChimeraTokenCapacity != 60000 || cfg.Interface.ChimeraTokenRate != 1000 {
 		t.Fatalf("bucket for a 3.6 MB budget %d/%d", cfg.Interface.ChimeraTokenCapacity, cfg.Interface.ChimeraTokenRate)
 	}
+	cfg, err = ParseFields(strings.Replace(text, "[Peer]", "ChimeraHourlyBudget = 128\n\n[Peer]", 1), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Interface.ChimeraTokenCapacity != 2 || cfg.Interface.ChimeraTokenRate != 1 {
+		t.Fatalf("small default bucket %d/%d", cfg.Interface.ChimeraTokenCapacity, cfg.Interface.ChimeraTokenRate)
+	}
 }
 
 func TestTokenBucketSettings(t *testing.T) {

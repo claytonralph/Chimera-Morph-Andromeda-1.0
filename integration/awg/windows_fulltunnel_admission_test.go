@@ -8,6 +8,11 @@ import (
 )
 
 func TestWindowsNativeFullTunnelAdmission(t *testing.T) {
+	// This tests the no-owner policy, not availability of WFP on the
+	// particular runner. The positive owner case is tested separately.
+	saved := windowsFullTunnelOwnerAvailable
+	t.Cleanup(func() { windowsFullTunnelOwnerAvailable = saved })
+	windowsFullTunnelOwnerAvailable = func() bool { return false }
 	for _, tc := range []struct {
 		os, route, role        string
 		preconfigured, wantErr bool

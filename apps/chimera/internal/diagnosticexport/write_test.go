@@ -87,3 +87,38 @@ func TestWriteRefusesBadInput(t *testing.T) {
 		t.Fatalf("refused writes left files: %v", entries)
 	}
 }
+
+func TestWriteConcurrentNoReplace(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bundle.json")
+	collectors := []interface{ WriteBundle(io.Writer) error }{journal(t), journal(t)}
+	start := make(chan struct{})
+	done := make(chan error, len(collectors))
+	for _, collector := range collectors {
+		go func(c interface{ WriteBundle(io.Writer) error }) {
+			<-start
+			done <- Write(path, c)
+		}(collector)
+	}
+	close(start)
+	successes := 0
+	for range collectors {
+		if err := <-done; err == nil {
+			successes++
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("concurrent publication successes: %d, want 1", successes)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := diagnostics.ValidateAndRepackBundle(data); err != nil {
+		t.Fatal("published invalid bundle", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected files: %v %v", entries, err)
+	}
+}

@@ -21,9 +21,14 @@ func TestIndependentGenomeActualAWGBudget(t *testing.T) {
 	for other == port {
 		other = labUDPPort(t)
 	}
+	// The default one-minute token bucket for 128 bytes/hour is only
+	// two bytes, which rejects larger optional padding requests and cannot
+	// reliably exercise positive padding. Give this deliberate
+	// hard-hourly-ceiling test a full 128-byte burst, keeping both
+	// the enabled token bucket and the original hard ceiling.
 	const budget = 128
 	cfg := func(k, peer KeyPair, src, dst, p int, endpoint string) Config {
-		raw := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.%d/24\nListenPort = %d\nMTU = 1420\nChimeraMorph = true\nChimeraGenome = true\nChimeraMaxPadding = 64\nChimeraHourlyBudget = %d\n[Peer]\nPublicKey = %s\nAllowedIPs = 10.0.0.%d/32\n", k.PrivateKey, src, p, budget, peer.PublicKey, dst)
+		raw := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.%d/24\nListenPort = %d\nMTU = 1420\nChimeraMorph = true\nChimeraGenome = true\nChimeraMaxPadding = 64\nChimeraHourlyBudget = %d\nChimeraTokenCapacity = %d\nChimeraTokenRate = 1\n[Peer]\nPublicKey = %s\nAllowedIPs = 10.0.0.%d/32\n", k.PrivateKey, src, p, budget, budget, peer.PublicKey, dst)
 		if endpoint != "" {
 			raw += "Endpoint = " + endpoint + "\n"
 		}
