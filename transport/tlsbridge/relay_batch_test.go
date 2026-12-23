@@ -34,6 +34,11 @@ func TestRelayBurstKeepsSessionOpen(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The whole burst must fit: Windows' default buffer is smaller,
+			// and a packet dropped by the system would never arrive.
+			if err := udp.SetReadBuffer(4 << 20); err != nil {
+				t.Fatal(err)
+			}
 			a, b := net.Pipe()
 			sender := &Session{raw: a, conn: a, padBucket: tc.bucket}
 			receiver := &Session{raw: b, conn: b, padBucket: tc.bucket}
@@ -52,7 +57,9 @@ func TestRelayBurstKeepsSessionOpen(t *testing.T) {
 				}
 			}
 			time.Sleep(100 * time.Millisecond)
-			_ = b.SetReadDeadline(time.Now().Add(10 * time.Second))
+			// ReadPacket manages its own deadlines, so bound the test by closing.
+			limit := time.AfterFunc(20*time.Second, func() { receiver.Close() })
+			defer limit.Stop()
 			buf := make([]byte, MaxPacket)
 			for i := range tc.count {
 				n, err := receiver.ReadPacket(buf)
