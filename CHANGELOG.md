@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2
 
 - Fix stalled downloads and dropped connections on the TLS transport (used when a network blocks all UDP). Batches of padded packets were sized without their padding, so a busy connection could exceed the batch limit and be closed. Affects 1.0.0 and 1.0.1, on both the server and the app.
 - Report post-quantum key renewal as starting from the moment a session begins. A connection that requires it through the local API was sometimes refused because the status was still blank.
@@ -9,6 +9,7 @@
 - Fix the Windows kill switch refusing to start: filters read back from Windows carry an index marker, which was treated as tampering.
 - Correct the documentation: on Windows the kill switch ends if the app crashes or is killed. On Linux it stays in place.
 - Allow slow Windows machines more time for each network command while connecting.
+- Build with Go 1.27.5 and update `golang.org/x/net` to v0.64.0, `github.com/andybalholm/brotli` to v1.2.7 and `github.com/klauspost/compress` to v1.20.2. This closes the six known vulnerabilities the new scan found reachable from the code (GO-2026-6859, 6865, 6888, 7038, 7051, 7052).
 - Add a Qualification workflow: end-to-end VPN tests on Linux, server installation, the Windows installer and kill switch, native ARM64 tests, longer fuzzing and a vulnerability scan.
 
 ## 1.0.1

@@ -19,7 +19,7 @@ The manifest is scoped to an exact product and update channel. Timestamps are po
 
 ## Reproduction
 
-Use pinned Go 1.27.3. From this module with `GOWORK=off GOPROXY=off GOTOOLCHAIN=local`, run:
+Use pinned Go 1.27.5. From this module with `GOWORK=off GOPROXY=off GOTOOLCHAIN=local`, run:
 
 ```
 go test -race -count=5 -json .

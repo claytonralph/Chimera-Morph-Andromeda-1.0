@@ -1,6 +1,6 @@
 # Dependencies and toolchain
 
-R24 is a Go 1.27.3 multi-module workspace. The committed `go.work`, module manifests and checksums identify the build inputs. The project keeps module caches, downloaded toolchains and prepared upstream directories out of Git.
+R24 is a Go 1.27.5 multi-module workspace. The committed `go.work`, module manifests and checksums identify the build inputs. The project keeps module caches, downloaded toolchains and prepared upstream directories out of Git.
 
 - `tools/prepare_awg.py` verifies and prepares the external AmneziaWG Go backend.
 - `tools/prepare_quic.py` verifies and prepares the pinned quic-go module.

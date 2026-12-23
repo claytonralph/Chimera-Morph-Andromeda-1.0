@@ -33,7 +33,7 @@ SOFTWARE.
 
 
 ==============================================================================
-github.com/andybalholm/brotli v1.0.6
+github.com/andybalholm/brotli v1.2.7
 ==============================================================================
 
 -- LICENSE --
@@ -60,7 +60,7 @@ THE SOFTWARE.
 
 
 ==============================================================================
-github.com/klauspost/compress v1.17.4
+github.com/klauspost/compress v1.20.2
 ==============================================================================
 
 -- LICENSE --
@@ -451,7 +451,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ==============================================================================
-golang.org/x/crypto v0.54.0
+golang.org/x/crypto v0.60.0
 ==============================================================================
 
 -- LICENSE --
@@ -486,7 +486,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ==============================================================================
-golang.org/x/net v0.57.0
+golang.org/x/net v0.64.0
 ==============================================================================
 
 -- LICENSE --
@@ -521,7 +521,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ==============================================================================
-golang.org/x/sys v0.47.0
+golang.org/x/sys v0.50.0
 ==============================================================================
 
 -- LICENSE --
@@ -556,7 +556,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ==============================================================================
-golang.org/x/text v0.40.0
+golang.org/x/text v0.44.0
 ==============================================================================
 
 -- LICENSE --

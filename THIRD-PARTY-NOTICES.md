@@ -50,7 +50,7 @@ The separate amneziawg-tools project is GPLv2. It is deliberately not included o
 ## uTLS and its compression libraries (browser-identical TLS handshake)
 
 - `github.com/refraction-networking/utls` v1.8.2 (commit 8fe0b08e9a0e7e2d08b268f451f2c79962e6acd0), BSD-3-Clause: Copyright (c) 2009 The Go Authors and the uTLS authors.
-- `github.com/andybalholm/brotli` v1.0.6, MIT: Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
-- `github.com/klauspost/compress` v1.17.4, BSD-3-Clause (Copyright (c) 2012 The Go Authors, Copyright (c) 2019 Klaus Post). Its LICENSE also covers `snappy/*` (BSD-3-Clause) and `gzhttp/*` (Apache-2.0); only `zstd` is linked.
+- `github.com/andybalholm/brotli` v1.2.7, MIT: Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
+- `github.com/klauspost/compress` v1.20.2, BSD-3-Clause (Copyright (c) 2012 The Go Authors, Copyright (c) 2019 Klaus Post). Its LICENSE also covers `snappy/*` (BSD-3-Clause) and `gzhttp/*` (Apache-2.0); only `zstd` is linked.
 - Scope: imported only by `transport/tlsbridge` and `transport/quicbridge` (the device side of the website disguise on TLS and on QUIC), so a device's TLS and QUIC handshakes are Chrome's. Module sums are in `transport/tlsbridge/go.sum` and `transport/quicbridge/go.sum`. Full licence texts are in `THIRD-PARTY-LICENSES.txt`, which `tools/third-party-licenses.sh` regenerates from the modules linked into the binaries.
 

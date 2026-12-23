@@ -10,4 +10,4 @@ Test-only package `chimera.dev/controller/testkit/faultlab`. No new module or pr
 
 Use only from tests and private test programs. Do not link this package into runtime executables or expose fault actions through runtime APIs. Existing AWG and native qualification tests remain authoritative for real recovery and security enforcement.
 
-Run from `chimera-core/controller` with pinned Go 1.27.3, `GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly`: `go test -race -count=5 ./testkit/faultlab`, `go vet ./testkit/faultlab`, and `go test -race ./...`.
+Run from `chimera-core/controller` with pinned Go 1.27.5, `GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly`: `go test -race -count=5 ./testkit/faultlab`, `go vet ./testkit/faultlab`, and `go test -race ./...`.

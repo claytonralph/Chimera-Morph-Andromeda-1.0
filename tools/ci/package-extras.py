@@ -63,7 +63,7 @@ def main():
                 lines = data.decode().splitlines(); put(z,name,'\n'.join([lines[0]] + [line for line in lines[1:] if any(line.startswith(path + '/') for path in modules)])+'\n')
         put(z,'go.work',workspace)
         put(z,'MODULES.json',json.dumps({'release':version,'source_commit':commit,'modules':modules},indent=2)+'\n')
-        put(z,'README.md',f'''# Chimera {version} Go SDK\n\n{len(modules)} reusable Go modules from the same committed source. This is a local workspace SDK, not a claim that the internal `chimera.dev` module paths are remotely published.\n\nUse Go 1.27.3. From the extracted SDK root:\n\n```sh\ngo mod download all\npython3 -B tools/prepare_awg.py\npython3 -B tools/prepare_quic.py\ngo test $(go list -m -f '{{{{.Dir}}}}/...')\n```\n\nKeep this workspace intact, or use `go work use` to add a consumer module. The adapter requires the two verified build-time backend preparations. Core modules do not import the VPN backend. Read the included licences before redistribution.\n''')
+        put(z,'README.md',f'''# Chimera {version} Go SDK\n\n{len(modules)} reusable Go modules from the same committed source. This is a local workspace SDK, not a claim that the internal `chimera.dev` module paths are remotely published.\n\nUse Go 1.27.5. From the extracted SDK root:\n\n```sh\ngo mod download all\npython3 -B tools/prepare_awg.py\npython3 -B tools/prepare_quic.py\ngo test $(go list -m -f '{{{{.Dir}}}}/...')\n```\n\nKeep this workspace intact, or use `go work use` to add a consumer module. The adapter requires the two verified build-time backend preparations. Core modules do not import the VPN backend. Read the included licences before redistribution.\n''')
     cache = Path(run('go','env','GOMODCACHE').decode().strip()) / 'cache' / 'download'
     # Use only the modules listed in committed checksums, including both
     # upstream modules replaced during build-time preparation. Reject drift.
@@ -99,15 +99,15 @@ def main():
                 p=Path(str(base)+ext); dest='module-cache/cache/download/'+p.relative_to(cache).as_posix()
                 if p.is_file() and dest not in z.namelist(): z.write(p,dest)
         if args.go_archive:
-            z.write(args.go_archive,'toolchain/go1.27.3.linux-amd64.tar.gz')
+            z.write(args.go_archive,'toolchain/go1.27.5.linux-amd64.tar.gz')
         else:
             goroot=Path(run('go','env','GOROOT').decode().strip())
             with tempfile.TemporaryDirectory() as d:
                 tarpath=Path(d)/'go.tar.gz'
                 with tarfile.open(tarpath,'w:gz',compresslevel=3) as tar: tar.add(goroot,arcname='go')
-                z.write(tarpath,'toolchain/go1.27.3.linux-amd64.tar.gz')
-        if args.go_source_archive: z.write(args.go_source_archive,'toolchain/go1.27.3.src.tar.gz')
-        put(z,'README.md',f'''# Chimera {version} developer kit\n\nSource, SDK, Go Linux AMD64 toolchain and {count} checksum-pinned dependency archives. Extract the kit, then from its root:\n\n```sh\ntar -xzf toolchain/go1.27.3.linux-amd64.tar.gz\nexport PATH="$PWD/go/bin:$PATH"\nexport GOTOOLCHAIN=local GOMODCACHE="$PWD/module-cache" GOPROXY=off GOSUMDB=sum.golang.org GOFLAGS=-mod=readonly\nunzip {source.name}\ncd {stem}\ngo mod download all\ngo mod verify\npython3 -B tools/prepare_awg.py\npython3 -B tools/prepare_quic.py\nfor arch in amd64 arm64; do\n  tools/ci/package-server.sh dist "$arch"\n  tools/ci/package-app.sh dist windows "$arch"\n  tools/ci/package-app.sh dist linux "$arch"\ndone\n```\n\nUse a separate native Windows host/runner for installer and VPN acceptance. Go and external modules retain their original licences. Do not commit the generated module-cache paths in go.work. Windows installer downloads the verified official Wintun archive when actually installing.\n''')
+                z.write(tarpath,'toolchain/go1.27.5.linux-amd64.tar.gz')
+        if args.go_source_archive: z.write(args.go_source_archive,'toolchain/go1.27.5.src.tar.gz')
+        put(z,'README.md',f'''# Chimera {version} developer kit\n\nSource, SDK, Go Linux AMD64 toolchain and {count} checksum-pinned dependency archives. Extract the kit, then from its root:\n\n```sh\ntar -xzf toolchain/go1.27.5.linux-amd64.tar.gz\nexport PATH="$PWD/go/bin:$PATH"\nexport GOTOOLCHAIN=local GOMODCACHE="$PWD/module-cache" GOPROXY=off GOSUMDB=sum.golang.org GOFLAGS=-mod=readonly\nunzip {source.name}\ncd {stem}\ngo mod download all\ngo mod verify\npython3 -B tools/prepare_awg.py\npython3 -B tools/prepare_quic.py\nfor arch in amd64 arm64; do\n  tools/ci/package-server.sh dist "$arch"\n  tools/ci/package-app.sh dist windows "$arch"\n  tools/ci/package-app.sh dist linux "$arch"\ndone\n```\n\nUse a separate native Windows host/runner for installer and VPN acceptance. Go and external modules retain their original licences. Do not commit the generated module-cache paths in go.work. Windows installer downloads the verified official Wintun archive when actually installing.\n''')
         put(z,'BUILD-INPUTS.json',json.dumps({'release':version,'source_commit':commit,'module_zip_count':count,'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'sdk_sha256':hashlib.sha256(sdk.read_bytes()).hexdigest()},indent=2)+'\n')
     print(f'{len(modules)} SDK modules, {count} cached module archives; packaged {source.name}, {sdk.name}, {dev.name}')
 

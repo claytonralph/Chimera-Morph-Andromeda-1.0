@@ -200,7 +200,7 @@ find_binary() {
     install -m 0755 "$HERE/chimera-server" "$stage/chimera-server"
     say "using the verified package binary"
   elif [[ -f "$HERE/../../go.work" && -d "$HERE/../../apps/chimera/cmd/chimera-server" ]]; then
-    command -v go >/dev/null || die "no package binary found and Go is not installed to build one (see docs: install Go 1.27.3, or pass --binary)"
+    command -v go >/dev/null || die "no package binary found and Go is not installed to build one (see docs: install Go 1.27.5, or pass --binary)"
     local src work_backup
     src="$(cd "$HERE/../.." && pwd)"
     say "building from source in $src (first build downloads modules; this can take a few minutes)…"

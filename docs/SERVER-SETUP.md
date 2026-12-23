@@ -20,7 +20,7 @@ cd chimera-server-*-linux-amd64
 sudo bash chimera-setup.sh
 ```
 
-From a source checkout with Go 1.27.3 installed, the same command builds the
+From a source checkout with Go 1.27.5 installed, the same command builds the
 server first:
 
 ```sh

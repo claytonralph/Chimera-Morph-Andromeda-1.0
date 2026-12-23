@@ -72,7 +72,7 @@ contents are never logged.
 
 ## Tests
 
-From this directory, with Go 1.27.3:
+From this directory, with Go 1.27.5:
 
 ```sh
 go test -race ./...
