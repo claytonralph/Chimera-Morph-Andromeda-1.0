@@ -953,6 +953,27 @@ func (m *Manager) startAutopilotClient(dev *awgdevice.Device, bind *autopilotBin
 
 // startAutopilotServer starts one carrier listener per configured transport
 // beside the direct UDP port.
+// A port can be taken for a moment at startup, for example by a web server that
+// is shutting down. Without another try the server would run without that
+// transport until its next restart.
+var (
+	busyPortTries = 15
+	busyPortWait  = time.Second
+)
+
+func startServerCarrier(cfg Config, logf func(string, string, ...any)) (*managedCarrier, error) {
+	for try := 1; ; try++ {
+		carrier, err := startManagedCarrierWithLog(cfg, logf)
+		if err == nil || try >= busyPortTries || !errors.Is(err, syscall.EADDRINUSE) {
+			return carrier, err
+		}
+		if try == 1 {
+			logf("WARN", "%s port %s is in use by another program; trying again for a few seconds", cfg.Interface.Carrier.Mode, cfg.Interface.Carrier.Listen)
+		}
+		time.Sleep(busyPortWait)
+	}
+}
+
 func (m *Manager) startAutopilotServer(cfg Config) error {
 	files, err := writeAutopilotFiles(cfg.Interface.Autopilot)
 	if err != nil {
@@ -966,7 +987,7 @@ func (m *Manager) startAutopilotServer(cfg Config) error {
 	var started []*managedCarrier
 	var names []string
 	for _, sc := range configs {
-		carrier, err := startManagedCarrierWithLog(sc, m.log)
+		carrier, err := startServerCarrier(sc, m.log)
 		if err != nil {
 			for _, s := range started {
 				_ = s.close()

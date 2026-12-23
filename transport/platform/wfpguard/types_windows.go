@@ -307,10 +307,6 @@ type wtFwpProvider0 struct {
 
 type wtFwpmSessionFlagsValue uint32
 
-const (
-	cFWPM_SESSION_FLAG_DYNAMIC wtFwpmSessionFlagsValue = 0x00000001 // FWPM_SESSION_FLAG_DYNAMIC defined in fwpmtypes.h
-)
-
 // FWPM_SESSION0 defined in fwpmtypes.h
 // (https://docs.microsoft.com/en-us/windows/desktop/api/fwpmtypes/ns-fwpmtypes-fwpm_session0).
 type wtFwpmSession0 struct {

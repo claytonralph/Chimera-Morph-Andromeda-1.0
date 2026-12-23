@@ -550,7 +550,26 @@ start_service() {
     "$SYSTEMCTL" is-active --quiet chimera-server.service ||
       die "the service did not start; see: journalctl -u chimera-server -n 50"
     say "chimera-server is running ($(ip -brief addr show chimera0 2>/dev/null | awk '{print $1, $3}'))"
+    if (( AUTOPILOT )); then check_tls_port; fi
   fi
+}
+
+# The server keeps trying a busy port for a few seconds. If another program
+# still has it, the VPN works but cannot get through networks that block it.
+check_tls_port() {
+  command -v ss >/dev/null || return 0
+  local holder=""
+  for _ in $(seq 20); do
+    holder="$(ss -Hltnp "sport = :$AP_TLS_PORT" 2>/dev/null || true)"
+    [[ "$holder" == *chimera-server* ]] && return 0
+    sleep 1
+  done
+  say ""
+  say "WARNING: TCP port $AP_TLS_PORT is not available to Chimera."
+  [[ -z "$holder" ]] || say "  In use by: $(sed -n 's/.*users:(("\([^"]*\)".*/\1/p' <<<"$holder" | sort -u | paste -sd, -)"
+  say "  The VPN works, but not on networks that block normal VPN traffic."
+  say "  Stop the other program (often a web server), then run:"
+  say "    sudo systemctl restart chimera-server"
 }
 
 # ---------------------------------------------------------------- commands

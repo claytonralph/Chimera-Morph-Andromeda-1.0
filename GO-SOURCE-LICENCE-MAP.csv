@@ -476,7 +476,7 @@ integration/awg/admission_test.go,none,Apache-2.0,c88fbc1cf6f69fb5453566a1376cc2
 integration/awg/application_manager.go,Apache-2.0,Apache-2.0,6818d5380c311d38bfe8e3719b820e2e83a6b15b8da68237b345b61d4f2ecfd0
 integration/awg/application_manager_test.go,Apache-2.0,Apache-2.0,2248a5e9e92b0a2ff6a5d1e49fc3cd9dba046bd0107f69671cdce1f5fe306fe7
 integration/awg/application_profile_test.go,Apache-2.0,Apache-2.0,b58f889aed979744fa8283828fd5152ae913008a4e4ab2b27e9d3a6d05224095
-integration/awg/autopilot.go,new (round 11),Apache-2.0,397176320f4d86f2071a97a2184fc394eba001c72ca3987cb3ee96e7cdfe2463
+integration/awg/autopilot.go,new (round 11),Apache-2.0,caadf0045cee67f726a5a4e84dcb32b63222db737acda84cdb4f3ef721e14e34
 integration/awg/autopilot_door_test.go,new (round 15),Apache-2.0,f52e6c02e1a94adef164ae2a54225b08a9c2d8d512a5d7ee9f23edad3c47cb3c
 integration/awg/autopilot_files_unix.go,new (round 12),Apache-2.0,32e9be8c31ee4f26022c4d8c2750eaee466e980d5566bc136207942b52130b5f
 integration/awg/autopilot_files_unix_test.go,new (final debug),Apache-2.0,24529a17145b5981b7f89c293f92e620b6bf55bab7f66efe879924dad4134a71
@@ -711,7 +711,7 @@ transport/platform/wfpguard/guard_windows_test.go,none,Apache-2.0,13a0c61f44ccf8
 transport/platform/wfpguard/luid_other.go,Apache-2.0,Apache-2.0,8d8c545244dce51b8a82d1c77c52d2f4eae4ed5225ceba82790a726c68af926b
 transport/platform/wfpguard/rules_windows.go,MIT,MIT,0808c0d7ae56767caeaf5c91c3fd3b51e1309535b61cba26173d3b7df307cdc6
 transport/platform/wfpguard/syscall_windows.go,Apache-2.0,Apache-2.0,4d878709c1b77a8dd35fad187918e76ea161479f5cf1b2fa35000b6f2f21ff4f
-transport/platform/wfpguard/types_windows.go,MIT,MIT,0a3a58e9f657e4914e42ba2267c6a449722ebec0716cb031f448e71b5e94c9db
+transport/platform/wfpguard/types_windows.go,MIT,MIT,974f0ff9eeb863f19f1b435308483972b504f3b0269b4624d10a7185dd84144c
 transport/platform/wfpguard/types_windows_32.go,MIT,MIT,559ca811b47e9e563704d4f6d4b54ec8a4908d3688034d37bce7f563878f3ab8
 transport/platform/wfpguard/types_windows_64.go,MIT,MIT,f4fe253800b042f1053c1cdca372780b00e540e44f58566c13b0c5877983fd7b
 transport/platform/wfpguard/types_windows_test.go,MIT,MIT,9486946ad3be29e49748f6ea692e649a9a28a95d47393b6281753a69a067e853
