@@ -26,7 +26,7 @@ When you add a parser for anything that comes from outside the process (a file, 
 
 ## Releases
 
-Set `VERSION`, then push a matching tag (`v1.0.0`). The Release workflow
+Set `VERSION`, then push a matching tag (`v1.0.1`). The Release workflow
 builds the Windows and Linux apps and the Linux server for amd64 and arm64
 (`tools/ci/package-app.sh`, `tools/ci/package-server.sh`), writes one
 `SHA256SUMS` and opens a draft GitHub release to review before publishing.
