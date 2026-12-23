@@ -42,7 +42,7 @@ func windowsNetworkReadbackScripts(plan c.NetworkPlan, index uint32) ([]string, 
 		enabled bool
 	}{{"IPv4", v4}, {"IPv6", v6}} {
 		if family.enabled {
-			checks = append(checks, fmt.Sprintf(`$s = @(Get-NetIPInterface -InterfaceIndex $index -AddressFamily '%s' -PolicyStore ActiveStore -ErrorAction Stop); if ($s.Count -ne 1 -or $s[0].InterfaceAlias -ne $alias -or $s[0].NlMtuBytes -ne %d) { throw 'Final MTU readback mismatch' };`, family.name, plan.MTU))
+			checks = append(checks, fmt.Sprintf(`$s = @(Get-NetIPInterface -InterfaceIndex $index -AddressFamily '%s' -PolicyStore ActiveStore -ErrorAction Stop); if ($s.Count -ne 1 -or $s[0].InterfaceAlias -ne $alias -or $s[0].NlMtu -ne %d) { throw 'Final MTU readback mismatch' };`, family.name, plan.MTU))
 		}
 	}
 	for _, p := range plan.Addresses {

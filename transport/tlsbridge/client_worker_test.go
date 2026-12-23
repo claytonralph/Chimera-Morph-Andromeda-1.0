@@ -84,6 +84,11 @@ func TestClientWorkerBindFailureClosesAdmission(t *testing.T) {
 	if e == nil || w != nil {
 		t.Fatal("ready without local endpoint ownership")
 	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("client error: %v; listener: %+v", e, m.Stats())
+		}
+	})
 	waitFor(t, func() bool { s := m.Stats(); return s.Admitted == 1 && s.Ended == 1 && s.Active == 0 })
 }
 

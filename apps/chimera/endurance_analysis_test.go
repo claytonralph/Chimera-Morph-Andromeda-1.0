@@ -65,7 +65,7 @@ func TestEnduranceExportIncludesAnalysis(t *testing.T) {
 		return contracts.Status{Active: true, Connected: true, ConnectionState: "authenticated"}
 	}, t.TempDir())
 	e.interval = 10 * time.Millisecond
-	e.duration = 150 * time.Millisecond
+	e.duration = 600 * time.Millisecond // Windows timers can take 45 ms per tick
 	e.probe = func(context.Context) (string, int64) { return "ok", 4 }
 	if err := e.start(true); err != nil {
 		t.Fatal(err)
