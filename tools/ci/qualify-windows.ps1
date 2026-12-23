@@ -2,7 +2,8 @@
 # Native Windows qualification on a disposable machine (administrator).
 # Installs a package, checks the signed driver, and exercises the full-tunnel
 # kill switch: ON must block the internet while the server is unreachable, OFF
-# must restore it, a killed app must stay blocked, and "recover" must undo it.
+# must restore it, and the app must connect again after being killed. The block
+# ends with the app on Windows, so its state after a kill is only recorded.
 param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$Architecture,
@@ -79,7 +80,6 @@ try {
     $Session.Process.WaitForExit()
     $Session = $null
     Start-Sleep 2
-    # Recorded, not judged: this is the documented behaviour to compare with.
     Write-Host "NOTE: after the app is killed, internet reachable = $(Test-Internet)"
     $Recover = (& $App recover 2>&1 | Out-String).Trim()
     Check 'recover restores the internet' ($LASTEXITCODE -eq 0 -and (Wait-Internet $true 30)) $Recover

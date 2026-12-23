@@ -6,6 +6,8 @@
 - Report post-quantum key renewal as starting from the moment a session begins. A connection that requires it through the local API was sometimes refused because the status was still blank.
 - Fix the Linux server service, which was not permitted to open ports below 1024. The disguised transports on port 443 and the VPN DNS relay on port 53 did not start when installed with `chimera-setup.sh`. Existing servers need the new `chimera-server.service`.
 - Fix connecting on Windows: the tunnel adapter's MTU was read under the wrong property name, so setup always stopped with "MTU baseline unconfirmed".
+- Fix the Windows kill switch refusing to start: filters read back from Windows carry an index marker, which was treated as tampering.
+- Correct the documentation: on Windows the kill switch ends if the app crashes or is killed. On Linux it stays in place.
 - Allow slow Windows machines more time for each network command while connecting.
 - Add a Qualification workflow: end-to-end VPN tests on Linux, server installation, the Windows installer and kill switch, native ARM64 tests, longer fuzzing and a vulnerability scan.
 
