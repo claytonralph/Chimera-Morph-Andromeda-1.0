@@ -1,0 +1,49 @@
+name: Probe port 443
+on:
+  push:
+    branches: ['probe/**']
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+  GOPROXY: https://proxy.golang.org
+  GOSUMDB: sum.golang.org
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          check-latest: false
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - name: Prepare the verified AmneziaWG and quic-go modules
+        shell: bash
+        run: |
+          go mod download all
+          python3 -B tools/prepare_awg.py
+          python3 -B tools/prepare_quic.py
+      - name: Record who holds port 443
+        shell: bash
+        run: |
+          arch=$(dpkg --print-architecture)
+          tools/ci/package-server.sh dist "$arch" > /dev/null
+          show() { echo "== $1"; sudo ss -tanpe | grep -E ':443\b' | grep -vE '^\S+ +\S+ +\S+ +\S+:[0-9]{4,5} .*:443 ' || echo none; sudo ss -tlnp; awk 'toupper($2) ~ /:01BB$/' /proc/net/tcp /proc/net/tcp6; }
+          sysctl net.ipv4.ip_local_port_range
+          show before
+          (for i in $(seq 40); do sudo ss -tanpe | awk '$4 ~ /:443$/' | sed "s/^/t$i /"; sleep .5; done) > /tmp/watch &
+          sudo CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6= bash dist/chimera-server-*-linux-$arch/chimera-setup.sh | grep -A8 -E 'WARNING|is running' || true
+          show after
+          sudo journalctl -u chimera-server --no-pager | grep -E 'in use|carriers'
+          wait; echo "== watch"; cut -d' ' -f2- /tmp/watch | sort | uniq -c
