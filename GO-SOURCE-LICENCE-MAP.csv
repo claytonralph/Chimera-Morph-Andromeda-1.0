@@ -705,8 +705,8 @@ transport/platform/route_receipt_linux_test.go,none,Apache-2.0,a241443e1d397a241
 transport/platform/wfpguard/guard.go,Apache-2.0,Apache-2.0,b472603ba30e5dc95719b6a7822b8858d2e48ed41dde8fa3316e4d107111b553
 transport/platform/wfpguard/guard_other.go,Apache-2.0,Apache-2.0,ee93a82a812a1648d994e65652eda66956d968a486f36eb44a32f104a580744a
 transport/platform/wfpguard/guard_test.go,none,Apache-2.0,986ba4c74b2876d0e263eb1826bdb63d6387d5f5718fbd5d6042edeff8228d5c
-transport/platform/wfpguard/guard_windows.go,Apache-2.0,Apache-2.0,efe541ab0c1c8274982922157e805eef8fd55735accac1c4860aa94717c30cbb
-transport/platform/wfpguard/guard_windows_test.go,none,Apache-2.0,4dcdde7615fe542c2b3c4553b816742187ce339fa8bdba74a34729ba154c6c03
+transport/platform/wfpguard/guard_windows.go,Apache-2.0,Apache-2.0,ba0925b36eb7b871e6ebe1551c0d5859c1ed685b01368a5040de695e8354e458
+transport/platform/wfpguard/guard_windows_test.go,none,Apache-2.0,44fb6814062410ab6189ec4302f07491962fffd0f9705fef64eb7da68a77e48f
 transport/platform/wfpguard/luid_other.go,Apache-2.0,Apache-2.0,8d8c545244dce51b8a82d1c77c52d2f4eae4ed5225ceba82790a726c68af926b
 transport/platform/wfpguard/rules_windows.go,MIT,MIT,0808c0d7ae56767caeaf5c91c3fd3b51e1309535b61cba26173d3b7df307cdc6
 transport/platform/wfpguard/syscall_windows.go,Apache-2.0,Apache-2.0,d287ff66cde9b73a00f05847c8a223b986d0fa48dbfae413233f53fde12eeeac

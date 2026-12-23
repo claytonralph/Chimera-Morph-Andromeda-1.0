@@ -133,7 +133,7 @@ func (g *Guard) Verify() error {
 		if actual.providerKey == nil || *actual.providerKey != g.provider || actual.subLayerKey != g.sublayer || actual.filterID != id {
 			readbackErr = errors.New("WFP filter ownership unconfirmed")
 		} else {
-			readbackErr = validateDefensiveFilter(actual)
+			readbackErr = validateInstalledFilter(actual)
 		}
 		fwpmFreeMemory0(unsafe.Pointer(&f))
 		if readbackErr != nil {
@@ -171,7 +171,7 @@ func validateDefensiveFilter(f *wtFwpmFilter0) error {
 		return errors.New("missing WFP filter")
 	}
 	if f.flags != cFWPM_FILTER_FLAG_NONE {
-		return errors.New("unexpected WFP filter flags; policy override forbidden")
+		return fmt.Errorf("unexpected WFP filter flags %#x; policy override forbidden", uint32(f.flags))
 	}
 	switch f.action._type {
 	case cFWP_ACTION_BLOCK, cFWP_ACTION_PERMIT:
@@ -179,6 +179,18 @@ func validateDefensiveFilter(f *wtFwpmFilter0) error {
 	default:
 		return errors.New("unexpected WFP filter action")
 	}
+}
+
+// validateInstalledFilter checks a filter read back from Windows. The filtering
+// engine marks filters it has indexed for faster lookup; that flag is its own
+// bookkeeping and changes no decision. Everything else must be as submitted.
+func validateInstalledFilter(f *wtFwpmFilter0) error {
+	if f == nil {
+		return errors.New("missing WFP filter")
+	}
+	submitted := *f
+	submitted.flags &^= cFWPM_FILTER_FLAG_INDEXED
+	return validateDefensiveFilter(&submitted)
 }
 
 func openDynamicSession() (uintptr, error) {
