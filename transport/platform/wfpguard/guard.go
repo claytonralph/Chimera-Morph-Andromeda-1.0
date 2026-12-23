@@ -4,11 +4,14 @@
 // Filtering Platform (WFP) instead of Windows Firewall profiles.
 //
 // The full-tunnel owner (integration/awg, Windows) uses it as the kill switch
-// when the installed Windows Firewall lockdown script is not present, for
-// example in a portable layout. Its permits remain overridable by
-// administrator policy. The filters live in a process-owned dynamic WFP
-// session, so Windows removes them if chimera.exe exits or crashes: unlike
-// the lockdown script, it does not keep the internet blocked after a crash.
+// when the installed Windows Firewall lockdown script is not present. Its
+// permits remain overridable by administrator policy.
+//
+// The filters outlive chimera.exe: if it crashes or is killed, the internet
+// stays blocked until Chimera connects again, Clear is called ("Restore
+// internet" or `chimera.exe recover`), or Windows is restarted. They are not
+// marked persistent, so a restart always clears them. Every object has a fixed
+// key, so a later process can find and remove exactly what an earlier one left.
 package wfpguard
 
 import (
@@ -16,6 +19,9 @@ import (
 	"fmt"
 	"net/netip"
 )
+
+// ErrInUse means a running Chimera process owns the kill switch.
+var ErrInUse = errors.New("another running Chimera owns the kill switch")
 
 // Endpoint is one outer transport destination chimera.exe may reach.
 type Endpoint struct {

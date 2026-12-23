@@ -27,6 +27,14 @@ func configureDesktopBackend(app *appServer, logf func(string, string)) error {
 	managed := awgadapter.NewApplicationManager(manager)
 	app.manager, app.backendDone = managed, managed.Wait
 	app.refreshDiagnostics = func(ctx context.Context) error { return managed.Observe(ctx, app.diagnostics.Observe) }
+	app.blockLeftBehind = awgadapter.BlockLeftBehind
+	app.restoreHost = func() error {
+		if err := noChimeraTunnel(); err != nil {
+			return err
+		}
+		return awgadapter.RecoverHost(func(level, format string, args ...any) { logf(level, fmt.Sprintf(format, args...)) })
+	}
+	app.refreshBlockedLocked() // nothing else runs yet
 	app.windowsOrdinaryDesktop = runtime.GOOS == "windows"
 	return nil
 }

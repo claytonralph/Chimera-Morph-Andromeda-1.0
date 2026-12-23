@@ -24,12 +24,12 @@ in an owner-only file on Linux.
 Windows needs `wintun.dll` beside `chimera.exe`; `Install-Chimera.cmd` fetches
 the official signed copy and checks its hash.
 
-If Chimera is killed during a full-tunnel session on Linux, the kill switch
-keeps blocking traffic (nothing leaks). Connecting again clears it, or, while
-disconnected, run `sudo ./chimera recover` to restore DNS, routes and normal
-networking. **On Windows the kill switch ends with the app:** it protects while
-Chimera runs, including when the connection drops, but if `chimera.exe` crashes
-or is killed, Windows removes the block and traffic continues outside the VPN.
+If Chimera crashes or is killed during a full-tunnel session, the kill switch
+keeps blocking traffic, on Windows and Linux, so nothing leaks. Open Chimera
+again and either press **ON** to reconnect or press **Restore internet** to
+return to normal, unprotected networking. From a terminal, `sudo ./chimera
+recover` (Linux) or `chimera.exe recover` as administrator (Windows) does the
+same as Restore internet. Restarting the computer also removes the block.
 
 The 24-hour endurance test (**Diagnostics**) exports a ZIP with the raw
 samples, a summary and `analysis.json`, the analyser's verdict on gaps,

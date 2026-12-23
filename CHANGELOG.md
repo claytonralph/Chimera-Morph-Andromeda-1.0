@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3
+
+- Windows: the kill switch now stays in place if Chimera crashes or is killed. Before, Windows removed it and traffic continued outside the VPN. Restarting Windows still clears it.
+- When Chimera is opened after a crash, it says that the internet is still blocked and offers **Restore internet** as well as reconnecting. On Linux this does the same as `chimera recover`.
+- A second copy of Chimera, or `chimera recover`, can no longer remove the kill switch of a running session on Windows.
+
 ## 1.0.2
 
 - Fix stalled downloads and dropped connections on the TLS transport (used when a network blocks all UDP). Batches of padded packets were sized without their padding, so a busy connection could exceed the batch limit and be closed. Affects 1.0.0 and 1.0.1, on both the server and the app.

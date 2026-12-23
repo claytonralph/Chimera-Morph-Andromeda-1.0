@@ -2,8 +2,8 @@
 # Native Windows qualification on a disposable machine (administrator).
 # Installs a package, checks the signed driver, and exercises the full-tunnel
 # kill switch: ON must block the internet while the server is unreachable, OFF
-# must restore it, and the app must connect again after being killed. The block
-# ends with the app on Windows, so its state after a kill is only recorded.
+# must restore it, and a killed app must leave the block in place until the user
+# turns Chimera on, presses Restore internet or runs "recover".
 param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$Architecture,
@@ -48,6 +48,14 @@ function Invoke-App($Session, [string]$Path, $Body = $null) {
     try { return (Invoke-WebRequest @Request).Content | ConvertFrom-Json }
     catch { throw "$Path failed: $($_.Exception.Message) $($_.ErrorDetails.Message)" }
 }
+# Kills the app as a crash would, and checks that the block outlives it.
+function Stop-Unexpectedly($Session) {
+    Stop-Process -Id $Session.Process.Id -Force
+    $Session.Process.WaitForExit()
+    Start-Sleep 3
+    Check 'app killed: the internet stays blocked' (-not (Test-Internet) -and -not (Test-Internet))
+    return $null
+}
 function Save-Log($Session, [string]$Name) {
     try { (Invoke-App $Session '/api/logs').lines | Set-Content (Join-Path $Evidence "$Name.txt") } catch { Write-Host "log not saved: $_" }
 }
@@ -74,20 +82,40 @@ try {
     Save-Log $Session 'app-log-connected'
     $null = Invoke-App $Session '/api/disconnect' @{}
     Check 'OFF restores the internet' (Wait-Internet $true 30)
-
     $null = Invoke-App $Session '/api/connect' $Connect
-    Stop-Process -Id $Session.Process.Id -Force
-    $Session.Process.WaitForExit()
-    $Session = $null
-    Start-Sleep 2
-    Write-Host "NOTE: after the app is killed, internet reachable = $(Test-Internet)"
+
+    # Crash 1: come back by pressing ON.
+    $Session = Stop-Unexpectedly $Session
+    $Session = Start-App 'app-after-crash-1'
+    Check 'reopened app reports the block' ((Invoke-App $Session '/api/status').blocked_by_earlier_session -eq $true)
+    Check 'internet stays blocked while the app is open but OFF' (-not (Test-Internet))
+    $Status = Invoke-App $Session '/api/connect' $Connect
+    Check 'ON reconnects over the old block' ($Status.kill_switch -and -not $Status.blocked_by_earlier_session)
+    Check 'the new session still blocks' (-not (Test-Internet))
+    # A second copy of Chimera must not be able to remove live protection.
+    $Refused = (& $App recover 2>&1 | Out-String).Trim()
+    Check 'recover is refused while connected' ($LASTEXITCODE -ne 0 -and -not (Test-Internet)) $Refused
+    $Live = $false
+    try { $null = Invoke-App $Session '/api/restore' @{} } catch { $Live = $true }
+    Check 'Restore internet is refused while connected' ($Live -and -not (Test-Internet))
+    $null = Invoke-App $Session '/api/disconnect' @{}
+    Check 'OFF restores the internet after a crash' (Wait-Internet $true 30)
+
+    # Crash 2: come back with the Restore internet button.
+    $null = Invoke-App $Session '/api/connect' $Connect
+    $Session = Stop-Unexpectedly $Session
+    $Session = Start-App 'app-after-crash-2'
+    $Status = Invoke-App $Session '/api/restore' @{}
+    Check 'Restore internet works' ((Wait-Internet $true 30) -and -not $Status.blocked_by_earlier_session)
+
+    # Crash 3: come back with the command line.
+    $null = Invoke-App $Session '/api/connect' $Connect
+    $Session = Stop-Unexpectedly $Session
     $Recover = (& $App recover 2>&1 | Out-String).Trim()
     Check 'recover restores the internet' ($LASTEXITCODE -eq 0 -and (Wait-Internet $true 30)) $Recover
 
-    $Session = Start-App 'app-second'
-    $Status = Invoke-App $Session '/api/connect' $Connect
-    Check 'connects again after recovery' ([bool]$Status.kill_switch)
-    $null = Invoke-App $Session '/api/disconnect' @{}
+    $Session = Start-App 'app-final'
+    Check 'nothing is reported as blocked afterwards' ((Invoke-App $Session '/api/status').blocked_by_earlier_session -eq $false)
     Save-Log $Session 'app-log-final'
     try { $null = Invoke-App $Session '/api/quit' @{} } catch { Write-Host "quit: $_" }
     Check 'app exits cleanly' ($Session.Process.WaitForExit(30000) -and $Session.Process.ExitCode -eq 0) $Session.Process.ExitCode

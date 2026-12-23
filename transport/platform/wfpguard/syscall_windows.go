@@ -23,12 +23,22 @@ var (
 	procFwpmSubLayerAdd0          = modfwpuclnt.NewProc("FwpmSubLayerAdd0")
 	procFwpmSubLayerGetByKey0     = modfwpuclnt.NewProc("FwpmSubLayerGetByKey0")
 	procFwpmFilterAdd0            = modfwpuclnt.NewProc("FwpmFilterAdd0")
+	procFwpmFilterDeleteByKey0    = modfwpuclnt.NewProc("FwpmFilterDeleteByKey0")
+	procFwpmSubLayerDeleteByKey0  = modfwpuclnt.NewProc("FwpmSubLayerDeleteByKey0")
+	procFwpmProviderDeleteByKey0  = modfwpuclnt.NewProc("FwpmProviderDeleteByKey0")
 	procFwpmFilterGetById0        = modfwpuclnt.NewProc("FwpmFilterGetById0")
 	procFwpmGetAppIdFromFileName0 = modfwpuclnt.NewProc("FwpmGetAppIdFromFileName0")
 	procFwpmFreeMemory0           = modfwpuclnt.NewProc("FwpmFreeMemory0")
 	procFwpmTransactionBegin0     = modfwpuclnt.NewProc("FwpmTransactionBegin0")
 	procFwpmTransactionCommit0    = modfwpuclnt.NewProc("FwpmTransactionCommit0")
 	procFwpmTransactionAbort0     = modfwpuclnt.NewProc("FwpmTransactionAbort0")
+)
+
+// Not-found results of the delete and get calls (FWP_E_* in winerror.h).
+const (
+	errFilterNotFound   = syscall.Errno(0x80320003)
+	errProviderNotFound = syscall.Errno(0x80320005)
+	errSublayerNotFound = syscall.Errno(0x80320007)
 )
 
 func wfpErr(r1 uintptr) error {
@@ -66,6 +76,21 @@ func fwpmSubLayerGetByKey0(engineHandle uintptr, key *windows.GUID, subLayer *un
 
 func fwpmFilterAdd0(engineHandle uintptr, filter *wtFwpmFilter0, sd uintptr, id *uint64) error {
 	r1, _, _ := syscall.SyscallN(procFwpmFilterAdd0.Addr(), engineHandle, uintptr(unsafe.Pointer(filter)), sd, uintptr(unsafe.Pointer(id)))
+	return wfpErr(r1)
+}
+
+func fwpmFilterDeleteByKey0(engineHandle uintptr, key *windows.GUID) error {
+	r1, _, _ := syscall.SyscallN(procFwpmFilterDeleteByKey0.Addr(), engineHandle, uintptr(unsafe.Pointer(key)))
+	return wfpErr(r1)
+}
+
+func fwpmSubLayerDeleteByKey0(engineHandle uintptr, key *windows.GUID) error {
+	r1, _, _ := syscall.SyscallN(procFwpmSubLayerDeleteByKey0.Addr(), engineHandle, uintptr(unsafe.Pointer(key)))
+	return wfpErr(r1)
+}
+
+func fwpmProviderDeleteByKey0(engineHandle uintptr, key *windows.GUID) error {
+	r1, _, _ := syscall.SyscallN(procFwpmProviderDeleteByKey0.Addr(), engineHandle, uintptr(unsafe.Pointer(key)))
 	return wfpErr(r1)
 }
 

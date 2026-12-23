@@ -521,3 +521,24 @@ test('post-quantum renewal is shown only for a live session',async()=>{
     await finish(f,f.next('/api/status'),{...status('disconnected',false),continuous_pq:'active'});await off;
     assert.equal(f.get('pqnote').hidden,true);
 });
+
+test('a block left by a crashed session is announced and restored only on confirmation',async()=>{
+    const f=fixture();let task=f.run('refresh()');
+    await finish(f,f.next('/api/status'),{...status(),blocked_by_earlier_session:true});await task;
+    assert.equal(f.get('blocked').hidden,false);assert.equal(f.get('restore').disabled,false);
+    f.run('confirm=()=>false');f.get('restore').onclick();await tick();assert.throws(()=>f.next('/api/restore'),/missing/);
+    f.run('confirm=()=>true');task=f.get('restore').onclick();await tick();
+    const post=f.next('/api/restore');assert.equal(post.options.method,'POST');assert.equal(f.get('restore').disabled,true);
+    f.respond(post,{});await tick();await finish(f,f.next('/api/status'),{...status(),blocked_by_earlier_session:false});await task;
+    assert.equal(f.get('blocked').hidden,true);assert.equal(f.get('restore').disabled,true);
+});
+
+test('the block notice never shows for a running session or an unknown status',async()=>{
+    const f=fixture();let task=f.run('refresh()');
+    await finish(f,f.next('/api/status'),{...status('authenticated',true),blocked_by_earlier_session:true});await task;
+    assert.equal(f.get('blocked').hidden,true);
+    task=f.run('refresh()');await finish(f,f.next('/api/status'),{...status(),blocked_by_earlier_session:'yes'});await task;
+    assert.equal(f.get('blocked').hidden,true);
+    task=f.run('refresh()');f.next('/api/status').reject(Error('fixture'));await task;
+    assert.equal(f.get('blocked').hidden,true);assert.equal(f.get('restore').disabled,true);
+});

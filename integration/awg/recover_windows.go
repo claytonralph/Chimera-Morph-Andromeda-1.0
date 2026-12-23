@@ -7,17 +7,29 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"chimera.dev/platform/wfpguard"
 )
 
-// RecoverHost removes the Windows Firewall kill switch left by an
-// interrupted session when the installer's lockdown script is present.
-// Chimera's own WFP filters belong to its process, so Windows removes them
-// when it exits. Run it only while Chimera is not connected.
+// BlockLeftBehind reports whether an earlier session's kill switch is still
+// blocking the internet. Ask only while this process has no session.
+func BlockLeftBehind() (bool, error) { return wfpguard.Present() }
+
+// RecoverHost removes the kill switch left by an interrupted session:
+// Chimera's own WFP filters, then the Windows Firewall lockdown when the
+// installer's script is present. It refuses while a running Chimera owns the
+// filters.
 func RecoverHost(logf func(string, string, ...any)) error {
+	removed, err := wfpguard.Clear()
+	if err != nil {
+		return fmt.Errorf("remove the kill switch: %w", err)
+	}
+	if removed {
+		logf("INFO", "Removed the kill switch left by an earlier session")
+	}
 	script, err := windowsLockdownScript()
 	if err != nil {
-		logf("INFO", "No lockdown script installed; Windows removed Chimera's own kill-switch filters when it exited")
-		return nil
+		return nil // no Windows Firewall lockdown on this computer
 	}
 	run, err := windowsPowerShellRunner(context.Background(), 60*time.Second)
 	if err != nil {

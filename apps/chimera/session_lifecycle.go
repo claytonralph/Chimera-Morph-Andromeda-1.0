@@ -31,6 +31,7 @@ func (a *appServer) connectManagedContext(ctx context.Context, config, iface str
 			return err
 		}
 	}
+	defer a.refreshBlockedLocked()
 	err := a.connectDirect(ctx, config, iface)
 	if err != nil && a.manager.Status().CleanupUnconfirmed() {
 		a.directCleanupFailed = true
@@ -49,6 +50,7 @@ func (a *appServer) disconnectManaged() error {
 // All application shutdown paths share sticky cleanup failure handling. A
 // later retry must not erase uncertainty or admit a replacement session.
 func (a *appServer) disconnectBackend() error {
+	defer a.refreshBlockedLocked()
 	err := sessionlifecycle.DisconnectOwner(a.manager)
 	if err != nil {
 		a.directCleanupFailed = true

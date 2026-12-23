@@ -24,9 +24,29 @@ const (
 	weightBlock     = 0
 )
 
+// Fixed identities of every Chimera WFP object. They must never change: a new
+// version has to be able to remove what a crashed older one left behind.
+var (
+	providerKey = windows.GUID{Data1: 0x689101d7, Data2: 0xe647, Data3: 0x4dc9, Data4: [8]byte{0xa1, 0xf4, 0x2e, 0x42, 0x90, 0x41, 0xcd, 0xbf}}
+	sublayerKey = windows.GUID{Data1: 0xd8a00bdb, Data2: 0xd7b1, Data3: 0x4b6c, Data4: [8]byte{0xb2, 0xd8, 0xdb, 0x20, 0xf4, 0x8f, 0x1f, 0xef}}
+	filterKeys  = windows.GUID{Data1: 0x0140216f, Data2: 0xea53, Data3: 0x45a7, Data4: [8]byte{0x9d, 0x11, 0x4d, 0xac, 0x29, 0x51, 0x62, 0xcc}}
+)
+
+// maxFilters bounds the filter key range; one guard uses about 50 (two per
+// endpoint, at most 16 endpoints, plus the fixed rules).
+const maxFilters = 128
+
+// filterKey is the fixed key of the n-th filter.
+func filterKey(n int) windows.GUID {
+	k := filterKeys
+	k.Data1 += uint32(n)
+	return k
+}
+
 // Guard is an installed kill switch. Close removes it.
 type Guard struct {
 	mu             sync.Mutex
+	owner          windows.Handle
 	session        uintptr
 	sublayer       windows.GUID
 	filters        []uint64
@@ -47,6 +67,10 @@ func (b *baseObjects) add(session uintptr, filter *wtFwpmFilter0, id *uint64) er
 	if err := validateDefensiveFilter(filter); err != nil {
 		return err
 	}
+	if len(b.ids) >= maxFilters {
+		return errors.New("too many WFP filters")
+	}
+	filter.filterKey = filterKey(len(b.ids))
 	if err := fwpmFilterAdd0(session, filter, 0, id); err != nil {
 		return err
 	}
@@ -57,8 +81,103 @@ func (b *baseObjects) add(session uintptr, filter *wtFwpmFilter0, id *uint64) er
 // Available reports whether the WFP management API can be loaded.
 func Available() bool { return modfwpuclnt.Load() == nil }
 
-// Enable installs the kill switch in one WFP transaction. On any failure
-// nothing remains installed.
+// ownerName marks the process that owns the kill switch. Windows releases it
+// when that process ends, however it ends, while the filters stay.
+const ownerName = `Global\ChimeraVPNKillSwitchOwner`
+
+// claim takes ownership, or fails with ErrInUse while another process has it.
+func claim() (windows.Handle, error) {
+	name, err := windows.UTF16PtrFromString(ownerName)
+	if err != nil {
+		return 0, err
+	}
+	h, err := windows.CreateMutex(nil, false, name)
+	if h != 0 && err == nil {
+		return h, nil
+	}
+	if h != 0 {
+		_ = windows.CloseHandle(h)
+	}
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return 0, ErrInUse
+	}
+	return 0, fmt.Errorf("claim the kill switch: %w", err)
+}
+
+// removeAll deletes every Chimera object in the current transaction. Objects
+// that do not exist are fine; anything else aborts the whole transaction.
+func removeAll(session uintptr) error {
+	for n := range maxFilters {
+		key := filterKey(n)
+		if err := fwpmFilterDeleteByKey0(session, &key); err != nil && !errors.Is(err, errFilterNotFound) {
+			return fmt.Errorf("remove WFP filter %d: %w", n, err)
+		}
+	}
+	key := sublayerKey
+	if err := fwpmSubLayerDeleteByKey0(session, &key); err != nil && !errors.Is(err, errSublayerNotFound) {
+		return fmt.Errorf("remove WFP sublayer: %w", err)
+	}
+	key = providerKey
+	if err := fwpmProviderDeleteByKey0(session, &key); err != nil && !errors.Is(err, errProviderNotFound) {
+		return fmt.Errorf("remove WFP provider: %w", err)
+	}
+	return nil
+}
+
+func present(session uintptr) (bool, error) {
+	key := sublayerKey
+	var sub unsafe.Pointer
+	err := fwpmSubLayerGetByKey0(session, &key, &sub)
+	if errors.Is(err, errSublayerNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the Chimera WFP sublayer: %w", err)
+	}
+	fwpmFreeMemory0(unsafe.Pointer(&sub))
+	return true, nil
+}
+
+// Present reports whether Chimera's kill switch is installed, by this process
+// or an earlier one.
+func Present() (bool, error) {
+	if err := modfwpuclnt.Load(); err != nil {
+		return false, err
+	}
+	session, err := openSession()
+	if err != nil {
+		return false, err
+	}
+	defer fwpmEngineClose0(session)
+	return present(session)
+}
+
+// Clear removes a kill switch left by a process that has ended, and reports
+// whether there was one. It fails with ErrInUse while its owner is running.
+func Clear() (bool, error) {
+	if err := modfwpuclnt.Load(); err != nil {
+		return false, err
+	}
+	owner, err := claim()
+	if err != nil {
+		return false, err
+	}
+	defer windows.CloseHandle(owner)
+	session, err := openSession()
+	if err != nil {
+		return false, fmt.Errorf("open WFP session (administrator rights required): %w", err)
+	}
+	defer fwpmEngineClose0(session)
+	found, err := present(session)
+	if err != nil {
+		return false, err
+	}
+	return found, runTransaction(session, removeAll)
+}
+
+// Enable installs the kill switch in one WFP transaction, replacing one left
+// by an ended process in the same step, so there is no unprotected moment. If
+// the transaction fails, whatever was there before stays.
 func Enable(c Config) (*Guard, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -66,12 +185,20 @@ func Enable(c Config) (*Guard, error) {
 	if err := modfwpuclnt.Load(); err != nil {
 		return nil, fmt.Errorf("Windows Filtering Platform unavailable: %w", err)
 	}
-	session, err := openDynamicSession()
+	owner, err := claim()
 	if err != nil {
+		return nil, err
+	}
+	session, err := openSession()
+	if err != nil {
+		_ = windows.CloseHandle(owner)
 		return nil, fmt.Errorf("open WFP session (administrator rights required): %w", err)
 	}
 	var bo *baseObjects
 	install := func(session uintptr) error {
+		if err := removeAll(session); err != nil {
+			return err
+		}
 		var err error
 		if bo, err = registerBaseObjects(session); err != nil {
 			return err
@@ -96,9 +223,9 @@ func Enable(c Config) (*Guard, error) {
 		return nil
 	}
 	if err := runTransaction(session, install); err != nil {
-		return nil, errors.Join(err, fwpmEngineClose0(session))
+		return nil, errors.Join(err, fwpmEngineClose0(session), windows.CloseHandle(owner))
 	}
-	g := &Guard{session: session, provider: bo.provider, sublayer: bo.filters, filters: append([]uint64(nil), bo.ids...)}
+	g := &Guard{owner: owner, session: session, provider: bo.provider, sublayer: bo.filters, filters: append([]uint64(nil), bo.ids...)}
 	if err := g.Verify(); err != nil {
 		return nil, errors.Join(fmt.Errorf("WFP kill switch readback: %w", err), g.Close())
 	}
@@ -120,7 +247,7 @@ func (g *Guard) Verify() error {
 	if len(g.filters) == 0 {
 		return errors.New("no WFP filters recorded")
 	}
-	for _, id := range g.filters {
+	for n, id := range g.filters {
 		var f unsafe.Pointer
 		if err := fwpmFilterGetById0(g.session, id, &f); err != nil {
 			return fmt.Errorf("WFP filter %d missing: %w", id, err)
@@ -130,7 +257,7 @@ func (g *Guard) Verify() error {
 		}
 		actual := (*wtFwpmFilter0)(f)
 		var readbackErr error
-		if actual.providerKey == nil || *actual.providerKey != g.provider || actual.subLayerKey != g.sublayer || actual.filterID != id {
+		if actual.providerKey == nil || *actual.providerKey != g.provider || actual.subLayerKey != g.sublayer || actual.filterKey != filterKey(n) || actual.filterID != id {
 			readbackErr = errors.New("WFP filter ownership unconfirmed")
 		} else {
 			readbackErr = validateInstalledFilter(actual)
@@ -143,7 +270,7 @@ func (g *Guard) Verify() error {
 	return nil
 }
 
-// Close retires the handle once. An unsuccessful close is retained rather
+// Close removes the filters and retires the handle once. An unsuccessful close is retained rather
 // than returning false success on later calls. The resulting native state
 // is uncertain, and cannot be advertised as protected or cleaned up.
 func (g *Guard) Close() error {
@@ -154,10 +281,17 @@ func (g *Guard) Close() error {
 	}
 	g.closeAttempted = true
 	if g.session != 0 {
+		if err := runTransaction(g.session, removeAll); err != nil {
+			g.closeErr = fmt.Errorf("remove WFP kill switch: %w", err)
+		}
 		if err := fwpmEngineClose0(g.session); err != nil {
-			g.closeErr = fmt.Errorf("close WFP session: %w", err)
+			g.closeErr = errors.Join(g.closeErr, fmt.Errorf("close WFP session: %w", err))
 		}
 		g.session = 0
+	}
+	if g.owner != 0 {
+		_ = windows.CloseHandle(g.owner)
+		g.owner = 0
 	}
 	return g.closeErr
 }
@@ -193,14 +327,15 @@ func validateInstalledFilter(f *wtFwpmFilter0) error {
 	return validateDefensiveFilter(&submitted)
 }
 
-func openDynamicSession() (uintptr, error) {
-	display, err := displayData("Chimera VPN", "Chimera VPN kill switch (dynamic session)")
+// openSession opens an ordinary session: objects added through it stay when it
+// closes, until they are deleted or Windows restarts.
+func openSession() (uintptr, error) {
+	display, err := displayData("Chimera VPN", "Chimera VPN kill switch")
 	if err != nil {
 		return 0, err
 	}
 	session := wtFwpmSession0{
 		displayData:          *display,
-		flags:                cFWPM_SESSION_FLAG_DYNAMIC,
 		txnWaitTimeoutInMSec: windows.INFINITE,
 	}
 	handle := uintptr(0)
@@ -211,14 +346,7 @@ func openDynamicSession() (uintptr, error) {
 }
 
 func registerBaseObjects(session uintptr) (*baseObjects, error) {
-	bo := &baseObjects{}
-	var err error
-	if bo.provider, err = windows.GenerateGUID(); err != nil {
-		return nil, err
-	}
-	if bo.filters, err = windows.GenerateGUID(); err != nil {
-		return nil, err
-	}
+	bo := &baseObjects{provider: providerKey, filters: sublayerKey}
 	pd, err := displayData("Chimera VPN", "Chimera VPN provider")
 	if err != nil {
 		return nil, err

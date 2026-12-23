@@ -72,8 +72,8 @@ func windowsPowerShellRunner(parent context.Context, timeout time.Duration) (pla
 //
 // Kill switch owner: the installed Windows Firewall lockdown script when it
 // sits beside chimera.exe (installer layout; its block survives a crash of
-// chimera.exe), otherwise Chimera's own WFP filter session (portable layout;
-// the filters belong to this process and are removed by Windows if it exits).
+// chimera.exe), otherwise Chimera's own WFP filters, which also stay in place
+// if chimera.exe crashes or is killed (see package wfpguard).
 func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error) {
 	program, err := os.Executable()
 	if err != nil {
@@ -90,6 +90,9 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 	// Resolve hostnames while host DNS is still reachable.
 	endpoints, dns, err := windowsFullTunnelEndpoints(cfg, resolveTransportIP)
 	if err != nil {
+		if left, _ := wfpguard.Present(); left {
+			err = fmt.Errorf("%w (the internet is still blocked by an earlier session; use Restore internet, then connect again)", err)
+		}
 		return nil, err
 	}
 	setup, err := windowsPowerShellRunner(context.Background(), 45*time.Second)

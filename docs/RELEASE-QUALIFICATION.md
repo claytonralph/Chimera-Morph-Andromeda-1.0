@@ -27,7 +27,7 @@ it from the Actions page before each release; every job keeps its evidence.
 | --- | --- |
 | Linux VPN (AMD64, ARM64) | `tools/ci/e2e_linux.py`: server and app in isolated networks. Full tunnel, VPN DNS, key renewal, fallback to QUIC/HTTP3 and TLS when blocked, recovery, kill switch after a crash, clean disconnect. All client packets are captured and any leak fails the job. |
 | Server install (AMD64, ARM64) | `tools/ci/qualify-server-install.sh`: systemd service, second device, restart, complete uninstall. |
-| Windows (AMD64, ARM64) | `tools/ci/qualify-windows.ps1`: installer, driver library signature, tunnel adapter, kill switch while the server is unreachable, normal networking after OFF, reconnecting after a crash. |
+| Windows (AMD64, ARM64) | `tools/ci/qualify-windows.ps1`: installer, driver library signature, tunnel adapter, kill switch while the server is unreachable and after the app is killed, and every way back: ON, Restore internet, `recover`. |
 | Source tests (ARM64) | The Linux race tests and native network tests, and the Windows tests, on ARM64. |
 | Extended fuzzing | Every fuzz target for five minutes. |
 | Vulnerability scan | Known vulnerabilities reachable from the code. |

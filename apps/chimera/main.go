@@ -60,6 +60,11 @@ type appServer struct {
 	defaultIface            string
 	windowsOrdinaryDesktop  bool
 	server                  *http.Server
+	// blockLeftBehind and restoreHost read and remove a kill switch left by an
+	// earlier session; blockedByEarlier is the last reading (lifecycleMu).
+	blockLeftBehind  func() (bool, error)
+	restoreHost      func() error
+	blockedByEarlier bool
 }
 
 func main() {
@@ -172,6 +177,7 @@ func main() {
 	mux.HandleFunc("/api/connect", app.authorized(app.connect))
 	mux.HandleFunc("/api/servers", app.authorized(app.servers))
 	mux.HandleFunc("/api/disconnect", app.authorized(app.disconnect))
+	mux.HandleFunc("/api/restore", app.authorized(app.restore))
 	mux.HandleFunc("/api/keygen", app.authorized(app.keygen))
 	mux.HandleFunc("/api/quit", app.authorized(app.quit))
 	server := &http.Server{
@@ -276,6 +282,7 @@ func (a *appServer) statusLocked() applicationStatus {
 		s.LastError = "Tunnel cleanup unconfirmed; fresh supervised process required"
 	}
 	out := describeApplicationStatus(s, a.closing, a.diagnostics != nil && a.refreshDiagnostics != nil)
+	out.BlockedByEarlierSession = a.blockedByEarlier && !s.Active
 	// Publish canonical health alongside the same lifecycle-serialised status.
 	// No extra backend polling or security decisions occur on a status read.
 	out.attachDiagnostic(a.currentDiagnosticLocked(out, time.Now()))

@@ -52,11 +52,15 @@ While connected, stop the server (`sudo systemctl stop chimera-server`).
 Browsing must stop; nothing may leak. Start it again: Chimera recovers by
 itself.
 
-The kill switch belongs to the running app. If `chimera.exe` crashes or is
-ended in Task Manager, Windows removes the block and normal, **unprotected**
-internet returns. Confirm that this is what happens, that
-`"C:\Program Files\Chimera\chimera.exe" recover` succeeds from an
-administrator terminal, and that Chimera connects again afterwards.
+Then test a crash: while connected, end `chimera.exe` in Task Manager. Browsing
+must **stay blocked**. Open Chimera again: it says that the internet is blocked.
+Press **ON** and check that you are connected again. Repeat the crash and press
+**Restore internet** instead: normal, unprotected internet returns.
+
+If Chimera cannot be opened, run
+`"C:\Program Files\Chimera\chimera.exe" recover` from an administrator terminal,
+or restart Windows (choose Restart, not Shut down). Do this before deleting
+Chimera, because the block outlives the app.
 
 ## 6. Kill timer (optional)
 

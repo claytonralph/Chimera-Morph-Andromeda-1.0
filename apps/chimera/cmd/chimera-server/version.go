@@ -3,4 +3,4 @@
 package main
 
 // serverVersion is the release version; a test keeps it equal to VERSION.
-const serverVersion = "1.0.2"
+const serverVersion = "1.0.3"

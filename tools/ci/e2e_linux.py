@@ -378,6 +378,36 @@ def scenario(lab):
     seen, lost = lab.capture_stats()
     check('packet capture ran throughout and lost nothing', seen > 1000 and lost == 0, f'{seen} seen, {lost} lost')
 
+    # Crash again, but come back through the app itself.
+    def crash_and_reopen(name):
+        lab.start_app()
+        code, body = lab.connect()
+        check(f'{name}: connects', code == 200 and wait(lab.tunnelled, 120), code if code == 200 else body)
+        since = time.time()
+        run('pkill', '-KILL', '-f', str(lab.app_pkg / 'chimera') + ' --no-browser')
+        lab.app.wait()
+        lab.start_app()
+        check(f'{name}: the reopened app reports the block', lab.status().get('blocked_by_earlier_session') is True)
+        return since
+
+    since = crash_and_reopen('crash, then ON')
+    code, body = lab.connect()
+    check('crash, then ON: reconnects', code == 200 and wait(lab.tunnelled, 120), code if code == 200 else body)
+    check('crash, then ON: no longer reported as blocked', lab.status().get('blocked_by_earlier_session') is False)
+    code, _ = lab.api('/api/restore', {})
+    check('restore is refused while the VPN is on', code == 409 and lab.tunnelled(), code)
+    leaked = lab.leaks(since)
+    check('crash, then ON: nothing leaks from crash to reconnect', not leaked, f'{len(leaked)} leaked {leaked[:3]}')
+    lab.api('/api/disconnect', {})
+    lab.stop(lab.app)
+
+    crash_and_reopen('crash, then Restore internet')
+    code, body = lab.api('/api/restore', {})
+    r = lab.fetch('/')
+    check('crash, then Restore internet: normal networking returns', code == 200 and r and r[0] == CLIENT, r if code == 200 else body)
+    check('crash, then Restore internet: the resolver is restored', run(*lab.inside('cli', 'cat', '/etc/resolv.conf')).stdout == resolver)
+    lab.stop(lab.app)
+
     # A clean second session, disconnect and exit.
     lab.start_app()
     code, body = lab.connect()
