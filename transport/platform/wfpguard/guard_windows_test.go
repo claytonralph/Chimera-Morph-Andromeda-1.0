@@ -57,3 +57,29 @@ func TestInstalledFilterContract(t *testing.T) {
 		t.Error("accepted nil")
 	}
 }
+
+func TestWFPErrUsesTheLow32Bits(t *testing.T) {
+	extended := ^uintptr(0)
+	extended = extended<<16<<16 | 0x80320003 // sign-extended on 64-bit, plain on 32-bit
+	for _, r1 := range []uintptr{0x80320003, extended} {
+		if err := wfpErr(r1); err != errFilterNotFound {
+			t.Errorf("%#x: got %v", r1, err)
+		}
+	}
+	if err := wfpErr(0); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestFilterKeysAreDistinctAndStable(t *testing.T) {
+	seen := map[string]bool{}
+	for n := range maxFilters {
+		seen[filterKey(n).String()] = true
+	}
+	if len(seen) != maxFilters {
+		t.Fatalf("%d distinct keys, want %d", len(seen), maxFilters)
+	}
+	if filterKey(0) != filterKeys || filterKey(1) == providerKey || filterKey(1) == sublayerKey {
+		t.Fatal("filter keys overlap other objects")
+	}
+}

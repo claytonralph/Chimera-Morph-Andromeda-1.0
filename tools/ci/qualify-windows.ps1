@@ -56,6 +56,12 @@ function Stop-Unexpectedly($Session) {
     Check 'app killed: the internet stays blocked' (-not (Test-Internet) -and -not (Test-Internet))
     return $null
 }
+# Returns the exit code and output; a refusal is a result, not a script error.
+function Invoke-Recover {
+    $ErrorActionPreference = 'Continue'
+    $Text = (& $App recover 2>&1 | ForEach-Object { "$_" } | Out-String).Trim()
+    return @{ Code = $LASTEXITCODE; Text = $Text }
+}
 function Save-Log($Session, [string]$Name) {
     try { (Invoke-App $Session '/api/logs').lines | Set-Content (Join-Path $Evidence "$Name.txt") } catch { Write-Host "log not saved: $_" }
 }
@@ -93,8 +99,8 @@ try {
     Check 'ON reconnects over the old block' ($Status.kill_switch -and -not $Status.blocked_by_earlier_session)
     Check 'the new session still blocks' (-not (Test-Internet))
     # A second copy of Chimera must not be able to remove live protection.
-    $Refused = (& $App recover 2>&1 | Out-String).Trim()
-    Check 'recover is refused while connected' ($LASTEXITCODE -ne 0 -and -not (Test-Internet)) $Refused
+    $Recover = Invoke-Recover
+    Check 'recover is refused while connected' ($Recover.Code -ne 0 -and -not (Test-Internet)) $Recover.Text
     $Live = $false
     try { $null = Invoke-App $Session '/api/restore' @{} } catch { $Live = $true }
     Check 'Restore internet is refused while connected' ($Live -and -not (Test-Internet))
@@ -111,8 +117,8 @@ try {
     # Crash 3: come back with the command line.
     $null = Invoke-App $Session '/api/connect' $Connect
     $Session = Stop-Unexpectedly $Session
-    $Recover = (& $App recover 2>&1 | Out-String).Trim()
-    Check 'recover restores the internet' ($LASTEXITCODE -eq 0 -and (Wait-Internet $true 30)) $Recover
+    $Recover = Invoke-Recover
+    Check 'recover restores the internet' ($Recover.Code -eq 0 -and (Wait-Internet $true 30)) $Recover.Text
 
     $Session = Start-App 'app-final'
     Check 'nothing is reported as blocked afterwards' ((Invoke-App $Session '/api/status').blocked_by_earlier_session -eq $false)
@@ -128,7 +134,7 @@ catch { Check 'scenario completed' $false $_ }
 finally {
     if ($Session) { Save-Log $Session 'app-log-failure'; Stop-Process -Id $Session.Process.Id -Force -ErrorAction SilentlyContinue }
     # Never leave the machine blocked: later steps upload the evidence.
-    if (Test-Path $App) { & $App recover 2>&1 | Out-Null }
+    if (Test-Path $App) { Start-Sleep 2; Write-Host "final recover: $((Invoke-Recover).Text)" }
     @{ architecture = $Architecture; os = [Environment]::OSVersion.VersionString; results = $script:Results } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Evidence 'results.json')
 }
 if (@($script:Results | Where-Object { -not $_.passed }).Count) {

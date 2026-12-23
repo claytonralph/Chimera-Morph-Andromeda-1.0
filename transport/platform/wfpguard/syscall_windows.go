@@ -41,11 +41,15 @@ const (
 	errSublayerNotFound = syscall.Errno(0x80320007)
 )
 
+// wfpErr converts a DWORD result. Only its low 32 bits are defined: on ARM64 a
+// code such as 0x80320003 arrives sign-extended in the 64-bit register, and
+// would otherwise not equal the same constant.
 func wfpErr(r1 uintptr) error {
-	if r1 == 0 {
+	code := uint32(r1)
+	if code == 0 {
 		return nil
 	}
-	return syscall.Errno(r1)
+	return syscall.Errno(code)
 }
 
 func fwpmEngineOpen0(serverName *uint16, authnService wtRpcCAuthN, authIdentity *uintptr, session *wtFwpmSession0, engineHandle unsafe.Pointer) error {
