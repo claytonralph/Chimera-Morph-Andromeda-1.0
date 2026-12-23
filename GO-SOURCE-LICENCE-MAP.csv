@@ -29,7 +29,7 @@ apps/chimera/cmd/chimera-server/service_ready_linux.go,Apache-2.0,Apache-2.0,b35
 apps/chimera/cmd/chimera-server/service_ready_linux_test.go,none,Apache-2.0,d2f1cc6166fed6cadab3d3ca3303db05dfbf78add63b3bd521fd4d3f8066ba7a
 apps/chimera/cmd/chimera-server/session_linux.go,new (round 21),Apache-2.0,6c371ac3d786f31d6ba4e8b7453b51a6f21ee20c99b9fb0c5e73633f70e7cdf0
 apps/chimera/cmd/chimera-server/session_linux_test.go,new (round 21),Apache-2.0,418a6cbd31371ff981384c4f3e0d3dc6c9a146aa16e7d5ccb93ffda58932c9f2
-apps/chimera/cmd/chimera-server/version.go,new (round 22),Apache-2.0,5b990cd3b226ef374d1e2699e3cbadcb91867429c64c87524e7d0d47a1c672a1
+apps/chimera/cmd/chimera-server/version.go,new (round 22),Apache-2.0,317c96337bef716952939b52858162fbdfe587f5b91919d3e5f932040f75c402
 apps/chimera/cmd/chimera-server/version_test.go,new (round 22),Apache-2.0,434b1edb28e534ba8aa589dcffa07ba74ab0ad2050c88c7b4ba88de6ed93617b
 apps/chimera/connection_input_test.go,none,Apache-2.0,3fb01aad72695a3cbffd0c58f85f528b85e52b88140397f69d327c712d0d5db3
 apps/chimera/connection_mode_test.go,none,Apache-2.0,02f89936fe1a14bfafe9ecf36fd8125f08433ccd38abf7f7fc13a48dcb7287cb
@@ -155,7 +155,7 @@ apps/chimera/server_store_read.go,Apache-2.0,Apache-2.0,dfed05c99c48e7853de89f14
 apps/chimera/server_store_test.go,Apache-2.0,Apache-2.0,e87d63f94f411d788ac95e433d2bdd2ec3df95ed824cb9668d5c0ba433c51229
 apps/chimera/session_lifecycle.go,new (round 21),Apache-2.0,fdf876c1639b00d641dac2b47a95908219cce4ed0a0d6c1a55a3c09c629bfc6e
 apps/chimera/shutdown_test.go,none,Apache-2.0,568c414cf75468262fe2c354eb5c3b24e89295cb7621ecf80cd42acfb26d521d
-apps/chimera/version.go,new (round 22),Apache-2.0,06b75dc071a4b9e4b336b82ed756c2fe90d10e8b8b21a977ddb19605d66cfaee
+apps/chimera/version.go,new (round 22),Apache-2.0,b410c77b8325bc7b0cf95b7cb0938c69a979c8e0a74644335c6fcf42c0f7d2de
 apps/chimera/version_test.go,new (round 22),Apache-2.0,5bfb70d6a88a130ac518289794753505a61dc2f0f7f5345ad9bf3606474e9045
 chimera-core/configengine/ordinarypolicy/gateway.go,none,Apache-2.0,9e3b8a5537f35eee684b50e6a57fde587de51628a91250484b36241700f999b3
 chimera-core/configengine/ordinarypolicy/gateway_test.go,none,Apache-2.0,de7f2b64c3c89008801a7fff7f0928f64fab7d04b1def121f7b83f8f55524ec9

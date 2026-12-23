@@ -43,6 +43,8 @@ The core owns application and connection policy. Carriers, operating-system adap
 | Go SDK | 26 modules | 45 packages | Reusable local workspace modules |
 | Developer kit | Linux AMD64 | — | Source, SDK, Go toolchain and pinned offline dependencies |
 
+**Current source version: 1.0.1.** It carries the native qualification corrections made after the original R24 packages; see the [changelog](CHANGELOG.md).
+
 **Version 1.0.0 (R24): build-complete candidate.** The [release folder](Releases/v1.0.0/RELEASE-NOTES.md) contains the six application/server builds, full source, SDK, split developer kit, evidence and SHA-256 manifests. Follow the [reconstruction instructions](Releases/v1.0.0/RELEASE-NOTES.md) for the developer kit. These packages are the original R24 build, not a build of the subsequent native qualification corrections on main. Native qualification, rebuild and signing are pending; a checked-in package folder is not an independently certified or signed release. Track current engineering runs in [GitHub Actions](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions).
 
 ## Local engineering evidence

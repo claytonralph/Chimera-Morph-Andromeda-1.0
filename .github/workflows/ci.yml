@@ -97,11 +97,12 @@ jobs:
       - name: Verify native PowerShell package checks
         shell: pwsh
         run: |
+          $version = (Get-Content -Raw VERSION).Trim()
           foreach ($arch in @('amd64', 'arm64')) {
-            $installer = "dist/chimera-1.0.0-windows-$arch/Install-Chimera.ps1"
+            $installer = "dist/chimera-$version-windows-$arch/Install-Chimera.ps1"
             & $installer -CheckPackage -ExpectedArchitecture $arch
             # The installer also validates the executable's PE machine field.
-            if (-not (Test-Path "dist/chimera-1.0.0-windows-$arch/chimera.exe")) { throw "missing $arch binary" }
+            if (-not (Test-Path "dist/chimera-$version-windows-$arch/chimera.exe")) { throw "missing $arch binary" }
           }
       - name: PowerShell scripts parse
         shell: pwsh

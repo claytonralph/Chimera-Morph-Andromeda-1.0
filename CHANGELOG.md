@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+- First version whose packages are built from the corrected source. It includes the native qualification corrections listed below, which the original 1.0.0 packages in `Releases/v1.0.0` do not contain.
+- Fix a ShellCheck failure in `tools/ci/check.sh` that stopped the Linux job before the native network tests.
+- Read the version from `VERSION` in the Windows package check instead of a fixed number.
+
+Code signing, native ARM64 acceptance and end-to-end VPN testing remain outstanding.
+
 ## 1.0.0 — R24 native qualification corrections (source)
 
 - Correct the diagnostic export publication protocol for Windows: no replacement, native write-through move, file identity, flush and bounded readback.
