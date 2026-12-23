@@ -95,7 +95,7 @@ jobs:
           tar -xzf packages/chimera-server-*-linux-${{ matrix.arch }}.tar.gz -C server --strip-components=1
           tar -xzf packages/chimera-[0-9]*-linux-${{ matrix.arch }}.tar.gz -C app --strip-components=1
           sudo apt-get update -qq
-          sudo apt-get install -y -qq iproute2 nftables tcpdump > /dev/null
+          sudo apt-get install -y -qq iproute2 nftables > /dev/null
           sudo modprobe tun || test -c /dev/net/tun
       - name: Connect, block, recover and crash with leak capture
         run: sudo python3 -B tools/ci/e2e_linux.py server app evidence
@@ -286,8 +286,8 @@ jobs:
           failed=0
           for goos in linux windows; do
             echo "== $goos app"
-            GOOS=$goos govulncheck ./apps/chimera || failed=1
+            (cd apps/chimera && GOOS=$goos govulncheck .) || failed=1
           done
           echo "== linux server"
-          govulncheck ./apps/chimera/cmd/chimera-server || failed=1
+          (cd apps/chimera && govulncheck ./cmd/chimera-server) || failed=1
           exit $failed

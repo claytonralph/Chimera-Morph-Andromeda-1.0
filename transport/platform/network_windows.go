@@ -78,6 +78,11 @@ func ConfigureOwnedWindowsNetwork(ctx context.Context, plan c.NetworkPlan, verif
 	}
 	return configureNativeWindowsNetwork(ctx, plan, verify)
 }
+
+// Each command starts PowerShell and loads its networking module, which can
+// take well over ten seconds the first time on a slow or busy machine.
+const nativeCommandTimeout = 60 * time.Second
+
 func configureNativeWindowsNetwork(ctx context.Context, plan c.NetworkPlan, verify func() error) (func() error, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("native network context required")
@@ -92,7 +97,7 @@ func configureNativeWindowsNetwork(ctx context.Context, plan c.NetworkPlan, veri
 	exe := filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
 	runner := func(parent context.Context) WindowsRunner {
 		return func(script string) (string, error) {
-			ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+			ctx, cancel := context.WithTimeout(parent, nativeCommandTimeout)
 			defer cancel()
 			if err := ctx.Err(); err != nil {
 				return "", err

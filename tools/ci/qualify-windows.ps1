@@ -42,7 +42,7 @@ function Start-App([string]$Name) {
     throw 'The app did not print its control address.'
 }
 function Invoke-App($Session, [string]$Path, $Body = $null) {
-    $Request = @{ Uri = $Session.Origin + $Path; Headers = @{ Authorization = "Bearer $($Session.Token)"; Origin = $Session.Origin }; TimeoutSec = 90; UseBasicParsing = $true }
+    $Request = @{ Uri = $Session.Origin + $Path; Headers = @{ Authorization = "Bearer $($Session.Token)"; Origin = $Session.Origin }; TimeoutSec = 300; UseBasicParsing = $true }
     if ($null -ne $Body) { $Request.Method = 'POST'; $Request.ContentType = 'application/json'; $Request.Body = ($Body | ConvertTo-Json -Compress) }
     try { return (Invoke-WebRequest @Request).Content | ConvertFrom-Json }
     catch { throw "$Path failed: $($_.Exception.Message) $($_.ErrorDetails.Message)" }
@@ -63,6 +63,7 @@ try {
     Check 'installed app runs' ($LASTEXITCODE -eq 0 -and $Version -match '^Chimera \d') $Version
     Check 'baseline: internet works before connecting' (Wait-Internet $true 20)
 
+    Write-Host "MTU properties: $((Get-NetIPInterface | Select-Object -First 1 | Get-Member -Name 'NlMtu*' | ForEach-Object Name) -join ', ')"
     $Connect = @{ config = [string](Get-Content -Raw $ProfilePath) }
     $Session = Start-App 'app'
     $Status = Invoke-App $Session '/api/connect' $Connect
@@ -100,6 +101,12 @@ finally {
     # Never leave the machine blocked: later steps upload the evidence.
     if (Test-Path $App) { & $App recover 2>&1 | Out-Null }
     @{ architecture = $Architecture; os = [Environment]::OSVersion.VersionString; results = $script:Results } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Evidence 'results.json')
+}
+if (@($script:Results | Where-Object { -not $_.passed }).Count) {
+    Get-ChildItem $Evidence -Filter '*.txt' | ForEach-Object {
+        Write-Host "---- $($_.Name) (end)"
+        Get-Content $_.FullName | Where-Object { $_ -notmatch 'DEBUG' } | Select-Object -Last 40 | ForEach-Object { Write-Host $_ }
+    }
 }
 $Failed = @($script:Results | Where-Object { -not $_.passed })
 Write-Host "$($script:Results.Count - $Failed.Count) of $($script:Results.Count) checks passed"

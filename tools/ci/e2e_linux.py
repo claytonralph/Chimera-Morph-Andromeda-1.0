@@ -60,6 +60,33 @@ class H(http.server.BaseHTTPRequestHandler):
 http.server.ThreadingHTTPServer(('52.0.0.80', 80), H).serve_forever()
 '''
 
+# Records every IP packet arriving from the client that is not addressed to the
+# VPN server. Protocol-bound packet sockets see received packets only.
+CAPTURE = r'''
+import ipaddress, select, signal, socket, struct, sys, time
+out = open(sys.argv[1], 'a', buffering=1); server = socket.inet_aton(sys.argv[2])
+socks = []
+for proto in (0x0800, 0x86dd):
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(proto))
+    s.setsockopt(socket.SOL_SOCKET, 33, 64 << 20)  # SO_RCVBUFFORCE
+    s.bind(('client', proto)); socks.append(s)
+total = lost = 0
+def report(*_):
+    global lost
+    for s in socks: lost += struct.unpack('II', s.getsockopt(263, 6, 8))[1]  # PACKET_STATISTICS
+    out.write('stats %d %d\n' % (total, lost))
+signal.signal(signal.SIGUSR1, report)
+out.write('ready\n')
+while True:
+    for s in select.select(socks, [], [])[0]:
+        p = s.recv(128); total += 1
+        if p[0] >> 4 == 4:
+            if p[16:20] != server: out.write('leak %.6f %s proto %d\n' % (time.time(), socket.inet_ntoa(p[16:20]), p[9]))
+        else:
+            dst = ipaddress.ip_address(p[24:40])
+            if not (dst.is_link_local or dst.is_multicast): out.write('leak %.6f %s ipv6\n' % (time.time(), dst))
+'''
+
 FETCH = r'''
 import sys, time, urllib.request
 t = time.monotonic(); b = urllib.request.urlopen(sys.argv[1], timeout=float(sys.argv[2])).read()
@@ -101,7 +128,7 @@ class Lab:
         self.work = Path(tempfile.mkdtemp(prefix='chimera-e2e-'))
         self.server_pkg, self.app_pkg, self.evidence = server_pkg, app_pkg, evidence
         self.weblog = evidence / 'internet.log'
-        self.pcap = self.work / 'client-link.pcap'
+        self.leaklog = evidence / 'client-link.log'
         self.srv = self.app = None
 
     def spawn(self, name, cmd):
@@ -139,7 +166,9 @@ class Lab:
                 raise RuntimeError(f'{name} namespace did not start')
             self.holder[name] = p.pid
         self.spawn('internet-service', ['ip', 'netns', 'exec', NS['net'], sys.executable, '-c', WEB_SERVICE, str(self.weblog)])
-        self.capture = self.spawn('capture', ['ip', 'netns', 'exec', NS['isp'], 'tcpdump', '-Z', 'root', '-i', 'client', '-n', '-U', '-s', '96', '-w', str(self.pcap), 'inbound'])
+        self.capture = self.spawn('capture', ['ip', 'netns', 'exec', NS['isp'], sys.executable, '-c', CAPTURE, str(self.leaklog), SERVER])
+        if not wait(lambda: self.leaklog.exists() and 'ready' in self.leaklog.read_text(), 10, .1):
+            raise RuntimeError('packet capture did not start')
         time.sleep(1)
 
     def inside(self, name, *cmd):
@@ -158,8 +187,15 @@ class Lab:
     def leaks(self, since):
         """Client packets sent after `since` that are not to the VPN server."""
         time.sleep(1.5)
-        p = run('tcpdump', '-Z', 'root', '-n', '-tt', '-r', str(self.pcap), f'(ip and src host {CLIENT} and not dst host {SERVER}) or (ip6 and not dst net ff00::/8 and not dst net fe80::/10)', ok=False)
-        return [l for l in p.stdout.splitlines() if re.match(r'\d+\.\d+ ', l) and float(l.split()[0]) >= since]
+        lines = [l.split(None, 2) for l in self.leaklog.read_text().splitlines() if l.startswith('leak ')]
+        return [l[2] for l in lines if float(l[1]) >= since]
+
+    def capture_stats(self):
+        """(packets seen, packets lost) so far."""
+        self.capture.send_signal(signal.SIGUSR1)
+        time.sleep(1)
+        stats = [l for l in self.leaklog.read_text().splitlines() if l.startswith('stats ')]
+        return tuple(map(int, stats[-1].split()[1:])) if stats else (0, -1)
 
     # ---- server
     def install_server(self):
@@ -339,6 +375,9 @@ def scenario(lab):
     check('recover restores normal networking', p.returncode == 0 and r and r[0] == CLIENT, p.stdout[-200:] + p.stderr[-200:])
     check('recover restores the resolver', run(*lab.inside('cli', 'cat', '/etc/resolv.conf')).stdout == resolver)
 
+    seen, lost = lab.capture_stats()
+    check('packet capture ran throughout and lost nothing', seen > 1000 and lost == 0, f'{seen} seen, {lost} lost')
+
     # A clean second session, disconnect and exit.
     lab.start_app()
     code, body = lab.connect()
@@ -370,6 +409,10 @@ def main():
     finally:
         lab.cleanup()
     failed = [r for r in results if not r['passed']]
+    for f in sorted(evidence.iterdir()) if failed else []:
+        # The control address holds a local access token; leave it out.
+        lines = [l for l in f.read_text(errors='replace').splitlines() if 'DEBUG' not in l and '#' not in l]
+        print(f'---- {f.name} (end)', *lines[-25:], sep='\n', flush=True)
     (evidence / 'results.json').write_text(json.dumps({'versions': versions, 'machine': os.uname().machine, 'kernel': os.uname().release, 'results': results}, indent=1) + '\n')
     log(f'{len(results) - len(failed)} of {len(results)} checks passed')
     return 1 if failed or not results else 0

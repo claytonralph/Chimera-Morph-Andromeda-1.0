@@ -176,7 +176,9 @@ func main() {
 	mux.HandleFunc("/api/quit", app.authorized(app.quit))
 	server := &http.Server{
 		Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
-		WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20,
+		// Connecting on Windows runs several native commands in turn; the
+		// answer must still arrive on a slow machine.
+		WriteTimeout: 3 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20,
 	}
 	app.server = server
 	sig := make(chan os.Signal, 1)

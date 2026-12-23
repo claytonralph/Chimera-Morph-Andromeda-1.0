@@ -231,11 +231,13 @@ func windowsMTUReceipt(raw string) (uint32, int, bool) {
 	return index, n, true
 }
 
+// Get-NetIPInterface returns the MTU as NlMtu; only the Set-NetIPInterface
+// parameter is called NlMtuBytes. Reading NlMtuBytes yields $null.
 func windowsMTUReadScript(qiface, family string) string {
 	return fmt.Sprintf(`$alias = %s; $family = '%s';
 $state = @(Get-NetIPInterface -InterfaceAlias $alias -AddressFamily $family -PolicyStore ActiveStore -ErrorAction Stop);
-if ($state.Count -ne 1 -or $state[0].InterfaceIndex -le 0 -or $state[0].NlMtuBytes -le 0) { throw 'MTU baseline unconfirmed' };
-Write-Output ('MTU:' + $state[0].InterfaceIndex + ':' + $state[0].NlMtuBytes)`, qiface, family)
+if ($state.Count -ne 1 -or $state[0].InterfaceIndex -le 0 -or $state[0].NlMtu -le 0) { throw 'MTU baseline unconfirmed' };
+Write-Output ('MTU:' + $state[0].InterfaceIndex + ':' + $state[0].NlMtu)`, qiface, family)
 }
 
 // Both application and compensation compare the expected value before
@@ -245,11 +247,11 @@ func windowsMTUChangeScript(qiface, family string, index uint32, expected, targe
 	return fmt.Sprintf(`$alias = %s; $family = '%s'; $index = %d; $expected = %d; $target = %d;
 $state = @(Get-NetIPInterface -InterfaceIndex $index -AddressFamily $family -PolicyStore ActiveStore -ErrorAction Stop);
 if ($state.Count -ne 1 -or $state[0].InterfaceAlias -ne $alias) { throw 'MTU interface identity changed' };
-if ($state[0].NlMtuBytes -ne $target) {
-    if ($state[0].NlMtuBytes -ne $expected) { throw 'MTU ownership changed' };
+if ($state[0].NlMtu -ne $target) {
+    if ($state[0].NlMtu -ne $expected) { throw 'MTU ownership changed' };
     Set-NetIPInterface -InterfaceIndex $index -AddressFamily $family -NlMtuBytes $target -PolicyStore ActiveStore -ErrorAction Stop;
 };
 $state = @(Get-NetIPInterface -InterfaceIndex $index -AddressFamily $family -PolicyStore ActiveStore -ErrorAction Stop);
-if ($state.Count -ne 1 -or $state[0].InterfaceAlias -ne $alias -or $state[0].NlMtuBytes -ne $target) { throw 'MTU readback unconfirmed' };
+if ($state.Count -ne 1 -or $state[0].InterfaceAlias -ne $alias -or $state[0].NlMtu -ne $target) { throw 'MTU readback unconfirmed' };
 Write-Output 'MTU-CONFIRMED'`, qiface, family, index, expected, target)
 }

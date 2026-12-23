@@ -16,6 +16,8 @@ echo "PASS: installs and runs as a systemd service"
 grep -q 'inet 10.203.71.1/' <<<"$(ip -4 addr show chimera0)" || fail "tunnel address"
 echo "PASS: tunnel interface is up"
 grep -qi '<html' <<<"$(curl -ksS --max-time 10 https://127.0.0.1/)" || fail "website on TCP 443"
+grep -q "VPN DNS relay active" <<<"$(journalctl -u chimera-server -n 200 --no-pager)" || fail "VPN DNS relay"
+echo "PASS: VPN DNS relay is running"
 echo "PASS: TCP 443 serves the website to visitors"
 bash "$pkg/chimera-setup.sh" add-client laptop > /dev/null || fail "add-client"
 sleep 3

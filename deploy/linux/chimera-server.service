@@ -31,8 +31,9 @@ ReadWritePaths=/etc/chimera /run/chimera /var/lib/chimera
 RuntimeDirectory=chimera
 RuntimeDirectoryMode=0750
 StateDirectory=chimera
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+# CAP_NET_BIND_SERVICE: Autopilot listens on port 443 and the VPN DNS on 53.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target

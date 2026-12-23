@@ -164,7 +164,7 @@ preflight() {
   local p
   valid_port "$PORT" || die "invalid --port $PORT"
   for p in $SPARE_PORTS; do
-    valid_port "$p" && [[ "$p" != "$PORT" ]] || die "invalid spare port $p"
+    if ! valid_port "$p" || [[ "$p" == "$PORT" ]]; then die "invalid spare port $p"; fi
     if (( AUTOPILOT )) && [[ "$p" == "$AP_QUIC_PORT" || "$p" == "$AP_HTTP3_PORT" ]]; then
       die "spare port $p is used by Autopilot (QUIC $AP_QUIC_PORT, HTTP/3 $AP_HTTP3_PORT); pick others or use --no-autopilot"
     fi

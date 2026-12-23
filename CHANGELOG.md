@@ -4,6 +4,9 @@
 
 - Fix stalled downloads and dropped connections on the TLS transport (used when a network blocks all UDP). Batches of padded packets were sized without their padding, so a busy connection could exceed the batch limit and be closed. Affects 1.0.0 and 1.0.1, on both the server and the app.
 - Report post-quantum key renewal as starting from the moment a session begins. A connection that requires it through the local API was sometimes refused because the status was still blank.
+- Fix the Linux server service, which was not permitted to open ports below 1024. The disguised transports on port 443 and the VPN DNS relay on port 53 did not start when installed with `chimera-setup.sh`. Existing servers need the new `chimera-server.service`.
+- Fix connecting on Windows: the tunnel adapter's MTU was read under the wrong property name, so setup always stopped with "MTU baseline unconfirmed".
+- Allow slow Windows machines more time for each network command while connecting.
 - Add a Qualification workflow: end-to-end VPN tests on Linux, server installation, the Windows installer and kill switch, native ARM64 tests, longer fuzzing and a vulnerability scan.
 
 ## 1.0.1
