@@ -121,11 +121,17 @@ func (c *Client) setStatus(state string, session uint64) {
 	c.mu.Unlock()
 }
 
-// Status returns the current renewal state.
+// Status returns the current renewal state. Until Run has published one, the
+// client is starting: Run is launched in its own goroutine, and a caller may
+// ask before it is first scheduled.
 func (c *Client) Status() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.status
+	st := c.status
+	if st.State == "" {
+		st.State = "starting"
+	}
+	return st
 }
 
 // Run renews until ctx ends. The tunnel must already use Ring.Current.

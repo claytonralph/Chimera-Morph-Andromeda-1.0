@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fix stalled downloads and dropped connections on the TLS transport (used when a network blocks all UDP). Batches of padded packets were sized without their padding, so a busy connection could exceed the batch limit and be closed. Affects 1.0.0 and 1.0.1, on both the server and the app.
+- Report post-quantum key renewal as starting from the moment a session begins. A connection that requires it through the local API was sometimes refused because the status was still blank.
+- Add a Qualification workflow: end-to-end VPN tests on Linux, server installation, the Windows installer and kill switch, native ARM64 tests, longer fuzzing and a vulnerability scan.
+
 ## 1.0.1
 
 - First version whose packages are built from the corrected source. It includes the native qualification corrections listed below, which the original 1.0.0 packages in `Releases/v1.0.0` do not contain.

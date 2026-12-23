@@ -366,6 +366,15 @@ func (s *Session) WritePackets(packets [][]byte) error {
 	return nil
 }
 
+// framedSize is the number of bytes an n-byte packet takes in a batch in this
+// session's frame format, padding included. Batches must be sized with it.
+func (s *Session) framedSize(n int) int {
+	if s.padBucket > 0 {
+		return PaddedHeaderBytes + n + paddingFor(n, s.padBucket)
+	}
+	return 2 + n
+}
+
 // framedBatchSize bounds the validation work before walking caller-owned
 // descriptors. Every valid packet consumes at least three framed bytes.
 // Checking before addition also keeps total bounded independently of int size.

@@ -448,7 +448,8 @@ chimera-core/peerstate/state_test.go,none,Apache-2.0,5859c4c18fb97f64a1b95d77a60
 chimera-core/pq/exchange.go,MIT,Apache-2.0,b9def4dd50761ed3a1351f324682d882d66fad31c4c02ef6f862ba99402f9d52
 chimera-core/pq/keyring.go,new (round 21),Apache-2.0,e3b114f5be3b1429503be9209bfd1722b3c0267dc7186209499de3522469661d
 chimera-core/pq/pq_test.go,new (round 21),Apache-2.0,98fd466dcdc6531be13d6c8ab915f25a677ea86057ff94a40ac4b97f8af4bb7a
-chimera-core/pq/session.go,new (round 21),Apache-2.0,1b1048403381aac452ce4e1bc69fbd301657297f75defc47f7c359eb3b6d94d4
+chimera-core/pq/session.go,new (round 21),Apache-2.0,adcf1b65f9829760a43c06d3f49c032d559d01011fc6c89353cfc6507ed8660c
+chimera-core/pq/status_start_test.go,new (1.0.1 qualification),Apache-2.0,dc3a7e6cc4da7d56ac9fc70c46074749acd0c07da7579248a2c4a47c20a30863
 chimera-core/releaseverify/reserved_names_test.go,none,Apache-2.0,dd473a422ad78f96aa2f8f047d0cdae4569f6a7b6d3698b6fca23950da218a63
 chimera-core/releaseverify/restored_test.go,new (round 22),Apache-2.0,ab4299dc2d307f2a3404e17c1f78e572ce4cff33e167b8158b6753679dec9279
 chimera-core/releaseverify/verify.go,none,Apache-2.0,e2716b37a6beddb508242668c70f1678056b02781438e9ad41e820db8c77f129
@@ -777,10 +778,11 @@ transport/tlsbridge/listener_test.go,Apache-2.0,Apache-2.0,c38d5ea4f8b867381c424
 transport/tlsbridge/padded_carrier_test.go,Apache-2.0,Apache-2.0,1915703fe8784d32b4a7ecdadb4aaf26b89d7d6880efd6bd2f7b4ad090d1913c
 transport/tlsbridge/padded_fuzz_test.go,new,Apache-2.0,3ced2de56d206dabaee88012369eac8e1c046652f30b9988e77e93d2e5fe5eec
 transport/tlsbridge/padded_session.go,Apache-2.0,Apache-2.0,d0bfbaa606caa5cba65f183a4abc97ffd7b80332c912d1a312a52d5cb115905c
-transport/tlsbridge/relay.go,Apache-2.0,Apache-2.0,4924f947822d26b7ec78f414cc4315ded891dbc0426b28c2806f05bb6155e9fe
+transport/tlsbridge/relay.go,Apache-2.0,Apache-2.0,2244e41f442bd78dcde881c4a7066a5be6ac21ae155b225b55049dcbfa86d281
+transport/tlsbridge/relay_batch_test.go,new (1.0.1 qualification),Apache-2.0,4e0a9972a95d5b8bd9cc79c61aeec48fec6be6831f83c535e0b3aa96cb3133ec
 transport/tlsbridge/relay_metrics.go,Apache-2.0,Apache-2.0,a8fa156ce9f596db2b33ffa3029d61ba656b8f129ee3187daaab6a5cc438b38d
 transport/tlsbridge/relay_metrics_test.go,Apache-2.0,Apache-2.0,b282a5bf907e2840403ce42942b78ec92453b309e4bb026a4440db58b7a139e1
-transport/tlsbridge/session.go,Apache-2.0,Apache-2.0,fdd66d9a1a94110e51efec278b5321fc281fe21a186391d190bedd97f52ef3ef
+transport/tlsbridge/session.go,Apache-2.0,Apache-2.0,33c161620f2f0926ffa90e961a477d440d8a49b113ca8383840a75dfb744482a
 transport/tlsbridge/socket_unix.go,Apache-2.0,Apache-2.0,25ed6cabfec8dc307e7d6fde1339861ee558ee21ff4beef9a8fce9839fd5c255
 transport/tlsbridge/socket_windows.go,Apache-2.0,Apache-2.0,c58db8ae4feaef68c08b237762b4285ddd7cd88560707062e16664d1593a8a76
 transport/tlsbridge/testsupport_test.go,new (round 22),Apache-2.0,476126455a7339722c3170f793b2c2887d971e257d7840cfefa303f77872daef

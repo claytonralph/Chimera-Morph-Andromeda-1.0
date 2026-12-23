@@ -205,7 +205,7 @@ func RelayWithMetrics(ctx context.Context, session *Session, udp *net.UDPConn, m
 			}
 			batch = append(batch, first.buf[:first.n])
 			held = append(held, first)
-			size := first.n + 2
+			size := session.framedSize(first.n)
 		drain:
 			for len(batch) < relayBatchPackets {
 				select {
@@ -213,7 +213,8 @@ func RelayWithMetrics(ctx context.Context, session *Session, udp *net.UDPConn, m
 					if !more {
 						break drain
 					}
-					if size+p.n+2 > maxBatchBytes {
+					framed := session.framedSize(p.n)
+					if size+framed > maxBatchBytes {
 						// Keep it for the next write rather than exceed one record.
 						err := ctx.Err()
 						if err == nil {
@@ -236,7 +237,7 @@ func RelayWithMetrics(ctx context.Context, session *Session, udp *net.UDPConn, m
 					}
 					batch = append(batch, p.buf[:p.n])
 					held = append(held, p)
-					size += p.n + 2
+					size += framed
 				default:
 					break drain
 				}
