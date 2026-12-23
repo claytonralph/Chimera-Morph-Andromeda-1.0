@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""End-to-end VPN qualification on one Linux host (root, TUN, nftables).
+
+    sudo python3 -B tools/ci/e2e_linux.py SERVER_PACKAGE_DIR APP_PACKAGE_DIR EVIDENCE_DIR
+
+Runs the packaged server and desktop app, unmodified, in separate network
+namespaces joined by a simulated ISP:
+
+    client 192.168.50.2 --- isp --- server 198.51.100.10
+                             |
+                          internet 52.0.0.80 (website and DNS)
+
+Every packet the client puts on its physical link is captured, so anything
+that leaves outside the tunnel fails the run. Nothing on the host's own
+network is changed. Exits non-zero if any check fails.
+"""
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+CLIENT, SERVER, WEB = '192.168.50.2', '198.51.100.10', '52.0.0.80'
+PREFIX = f'ce{os.getpid() % 100000}'
+NS = {n: f'{PREFIX}-{n}' for n in ('cli', 'isp', 'srv', 'net')}
+SETUP = ['CHIMERA_PUBLIC_IPV4=' + SERVER, 'CHIMERA_PUBLIC_IPV6=', 'CHIMERA_EGRESS=eth0', 'SYSTEMCTL=true']
+BLOB = 20 * 1024 * 1024
+
+# Website (reports the address it sees) and DNS server for the "internet".
+WEB_SERVICE = r'''
+import http.server, os, socket, struct, sys, threading
+log = open(sys.argv[1], 'a', buffering=1)
+def dns():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('52.0.0.80', 53))
+    while True:
+        q, a = s.recvfrom(4096)
+        if len(q) < 17: continue
+        i = 12
+        while q[i]: i += q[i] + 1
+        end = i + 5
+        qtype = struct.unpack('>H', q[i+1:i+3])[0]
+        log.write('dns %s\n' % a[0])
+        ans = b'\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x05\x00\x04' + socket.inet_aton('52.0.0.80') if qtype == 1 else b''
+        s.sendto(q[:2] + b'\x81\x80\x00\x01' + struct.pack('>H', bool(ans)) + b'\0\0\0\0' + q[12:end] + ans, a)
+threading.Thread(target=dns, daemon=True).start()
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = bytes(int(self.path[6:])) if self.path.startswith('/blob/') else self.client_address[0].encode()
+        self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): log.write('http %s %s\n' % (self.client_address[0], self.path))
+http.server.ThreadingHTTPServer(('52.0.0.80', 80), H).serve_forever()
+'''
+
+FETCH = r'''
+import sys, time, urllib.request
+t = time.monotonic(); b = urllib.request.urlopen(sys.argv[1], timeout=float(sys.argv[2])).read()
+print(len(b) if len(b) > 100 else b.decode(), round(time.monotonic() - t, 2))
+'''
+
+results = []
+procs = []
+
+
+def log(msg):
+    print(f'[{time.strftime("%H:%M:%S")}] {msg}', flush=True)
+
+
+def check(name, ok, detail=''):
+    results.append({'check': name, 'passed': bool(ok), 'detail': str(detail)[:400]})
+    log(f'{"PASS" if ok else "FAIL"}: {name}{" (" + str(detail)[:400] + ")" if detail != "" else ""}')
+    return bool(ok)
+
+
+def run(*cmd, ok=True, **kw):
+    p = subprocess.run(cmd, text=True, capture_output=True, **kw)
+    if ok and p.returncode:
+        raise RuntimeError(f'{" ".join(cmd)}: {p.stderr.strip() or p.stdout.strip()}')
+    return p
+
+
+def wait(fn, seconds, every=1.0):
+    end = time.monotonic() + seconds
+    while True:
+        v = fn()
+        if v or time.monotonic() > end:
+            return v
+        time.sleep(every)
+
+
+class Lab:
+    def __init__(self, server_pkg, app_pkg, evidence):
+        self.work = Path(tempfile.mkdtemp(prefix='chimera-e2e-'))
+        self.server_pkg, self.app_pkg, self.evidence = server_pkg, app_pkg, evidence
+        self.weblog = evidence / 'internet.log'
+        self.pcap = self.work / 'client-link.pcap'
+        self.srv = self.app = None
+
+    def spawn(self, name, cmd):
+        out = open(self.evidence / f'{name}.log', 'ab')
+        p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        procs.append(p)
+        return p
+
+    # ---- namespaces
+    def network(self):
+        for ns in NS.values():
+            run('ip', 'netns', 'add', ns)
+            run('ip', '-n', ns, 'link', 'set', 'lo', 'up')
+        for name, addr, gw, port in (('cli', CLIENT, '192.168.50.1', 'client'), ('srv', SERVER, '198.51.100.1', 'server'), ('net', WEB, '52.0.0.1', 'internet')):
+            run('ip', '-n', NS['isp'], 'link', 'add', port, 'type', 'veth', 'peer', 'name', 'eth0', 'netns', NS[name])
+            run('ip', '-n', NS['isp'], 'addr', 'add', gw + '/24', 'dev', port)
+            run('ip', '-n', NS['isp'], 'link', 'set', port, 'up')
+            run('ip', '-n', NS[name], 'addr', 'add', addr + '/24', 'dev', 'eth0')
+            run('ip', '-n', NS[name], 'link', 'set', 'eth0', 'up')
+            run('ip', '-n', NS[name], 'route', 'add', 'default', 'via', gw)
+        run('ip', 'netns', 'exec', NS['isp'], 'sysctl', '-qw', 'net.ipv4.ip_forward=1')
+        # Each side gets its own resolver file and private runtime state, and
+        # cannot reach the host's systemd-resolved or D-Bus.
+        self.holder = {}
+        for name in ('cli', 'srv'):
+            resolv = self.work / f'{name}.resolv.conf'
+            resolv.write_text(f'nameserver {WEB}\n')
+            script = ('set -e; mount --make-rprivate /; mkdir -p /run/dbus /run/systemd /run/chimera /var/lib/chimera; '
+                      'for d in /run/dbus /run/systemd /run/chimera /var/lib/chimera; do mount -t tmpfs tmpfs $d; done; '
+                      f'mount --bind {resolv} "$(readlink -f /etc/resolv.conf || echo /etc/resolv.conf)" 2>/dev/null || '
+                      f'{{ mkdir -p "$(dirname "$(readlink -m /etc/resolv.conf)")"; cp {resolv} "$(readlink -m /etc/resolv.conf)"; }}; '
+                      f'touch {self.work}/{name}.ready; exec sleep infinity')
+            p = self.spawn(f'{name}-namespace', ['ip', 'netns', 'exec', NS[name], 'unshare', '-m', 'bash', '-c', script])
+            if not wait(lambda n=name: (self.work / f'{n}.ready').exists(), 10, .1):
+                raise RuntimeError(f'{name} namespace did not start')
+            self.holder[name] = p.pid
+        self.spawn('internet-service', ['ip', 'netns', 'exec', NS['net'], sys.executable, '-c', WEB_SERVICE, str(self.weblog)])
+        self.capture = self.spawn('capture', ['ip', 'netns', 'exec', NS['isp'], 'tcpdump', '-Z', 'root', '-i', 'client', '-n', '-U', '-s', '96', '-w', str(self.pcap), 'inbound'])
+        time.sleep(1)
+
+    def inside(self, name, *cmd):
+        return ['nsenter', '-t', str(self.holder[name]), '-m', '-n', '--', *cmd]
+
+    def fetch(self, path='/', host=WEB, timeout=5):
+        p = run(*self.inside('cli', sys.executable, '-c', FETCH, f'http://{host}{path}', str(timeout)), ok=False, timeout=timeout + 60)
+        return p.stdout.split() if p.returncode == 0 else None
+
+    def censor(self, *rules):
+        run('ip', 'netns', 'exec', NS['isp'], 'nft', 'delete', 'table', 'inet', 'censor', ok=False)
+        if rules:
+            body = 'table inet censor { chain forward {\ntype filter hook forward priority 0; policy accept;\n' + ''.join(r + '\n' for r in rules) + '}\n}\n'
+            run('ip', 'netns', 'exec', NS['isp'], 'nft', '-f', '-', input=body)
+
+    def leaks(self, since):
+        """Client packets sent after `since` that are not to the VPN server."""
+        time.sleep(1.5)
+        p = run('tcpdump', '-Z', 'root', '-n', '-tt', '-r', str(self.pcap), f'(ip and src host {CLIENT} and not dst host {SERVER}) or (ip6 and not dst net ff00::/8 and not dst net fe80::/10)', ok=False)
+        return [l for l in p.stdout.splitlines() if re.match(r'\d+\.\d+ ', l) and float(l.split()[0]) >= since]
+
+    # ---- server
+    def install_server(self):
+        self.root = self.work / 'server-root'
+        self.root.mkdir()
+        env = {**os.environ, 'CHIMERA_ROOT': str(self.root), **dict(v.split('=', 1) for v in SETUP)}
+        run('bash', str(self.server_pkg / 'chimera-setup.sh'), env=env)
+        self.profile = (self.root / 'etc/chimera/clients/client1.conf').read_text()
+        run('ip', 'netns', 'exec', NS['srv'], 'nft', '-f', str(self.root / 'etc/chimera/firewall.nft'))
+
+    def start_server(self):
+        self.srv = self.spawn('server', self.inside('srv', str(self.root / 'usr/local/sbin/chimera-server'), '--config', str(self.root / 'etc/chimera/server.conf'), '--interface', 'chimera0', '--gateway', 'eth0', '--endurance-probe'))
+        up = wait(lambda: self.srv.poll() is not None or 'inet 10.203.71.1' in run('ip', '-n', NS['srv'], 'addr', ok=False).stdout, 20, .3)
+        time.sleep(2)
+        return bool(up) and self.srv.poll() is None
+
+    def stop(self, p, sig=signal.SIGTERM, seconds=30):
+        p.send_signal(sig)
+        try:
+            return p.wait(seconds)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            return 'timeout'
+
+    # ---- app
+    def start_app(self):
+        path = self.evidence / 'app.log'
+        start = path.stat().st_size if path.exists() else 0
+        self.app = self.spawn('app', self.inside('cli', str(self.app_pkg / 'chimera'), '--no-browser'))
+        m = wait(lambda: re.search(r'(http://[\d.]+:\d+)/?#(\S+)', path.read_bytes()[start:].decode(errors='replace')), 20, .2)
+        if not m:
+            raise RuntimeError('the app did not print its control address')
+        self.origin, self.token = m.groups()
+
+    def api(self, path, body=None, timeout=60):
+        """Calls the app's local API from inside the client namespace."""
+        code = ('import sys,json,urllib.request,urllib.error\n'
+                'd=json.load(sys.stdin)\n'
+                'r=urllib.request.Request(d["o"]+d["p"],data=None if d["b"] is None else json.dumps(d["b"]).encode(),headers={"Authorization":"Bearer "+d["t"],"Origin":d["o"],"Content-Type":"application/json"})\n'
+                'try:\n x=urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r,timeout=d["s"]); print(json.dumps([x.status,x.read().decode()]))\n'
+                'except urllib.error.HTTPError as e: print(json.dumps([e.code,e.read().decode()]))\n')
+        p = run(*self.inside('cli', sys.executable, '-c', code), input=json.dumps({'o': self.origin, 't': self.token, 'p': path, 'b': body, 's': timeout}), ok=False, timeout=timeout + 20)
+        if p.returncode:
+            return 0, p.stderr[-300:]
+        status, text = json.loads(p.stdout)
+        try:
+            return status, json.loads(text)
+        except ValueError:
+            return status, text
+
+    def status(self):
+        code, s = self.api('/api/status', timeout=10)
+        return s if code == 200 and isinstance(s, dict) else {}
+
+    def transport(self):
+        ap = self.status().get('autopilot') or {}
+        return ap.get('active', ''), bool(ap.get('healthy'))
+
+    def connect(self):
+        return self.api('/api/connect', {'config': self.profile, 'require_full_tunnel': True, 'require_netguard': True, 'require_dns_protection': True, 'require_continuous_pq': True})
+
+    def tunnelled(self):
+        r = self.fetch('/', timeout=4)
+        return r is not None and r[0] == SERVER
+
+    def save_logs(self, name):
+        try:
+            code, body = self.api('/api/logs', timeout=10)
+            if code == 200:
+                (self.evidence / f'{name}.txt').write_text('\n'.join(body['lines']) + '\n')
+        except Exception as e:  # evidence only
+            log(f'could not save app log: {e}')
+
+    def cleanup(self):
+        for p in reversed(procs):
+            if p.poll() is None:
+                p.kill()
+        for p in procs:
+            p.wait()
+        for ns in NS.values():
+            run('ip', 'netns', 'del', ns, ok=False)
+        shutil.rmtree(self.work, ignore_errors=True)
+
+
+def traffic(lab, label):
+    r = lab.fetch('/')
+    check(f'{label}: website reached through the VPN server', r and r[0] == SERVER, r)
+    r = lab.fetch(f'/blob/{BLOB}', timeout=60)
+    check(f'{label}: 20 MiB download is complete', r and int(r[0]) == BLOB, f'{BLOB * 8 / 1e6 / max(float(r[1]), .01):.0f} Mbit/s' if r else 'failed')
+
+
+def scenario(lab):
+    lab.network()
+    before = wait(lab.fetch, 15)
+    check('baseline: the website is reachable without the VPN', before and before[0] == CLIENT, before)
+    # Proves the leak check can see a leak; without this an idle capture would pass.
+    seen = lab.leaks(0)
+    if not check('leak capture sees unprotected traffic', seen, f'{len(seen)} packets'):
+        return
+    resolver = run(*lab.inside('cli', 'cat', '/etc/resolv.conf')).stdout
+    rules = run(*lab.inside('cli', 'ip', 'rule')).stdout
+
+    lab.install_server()
+    if not check('packaged server installs from chimera-setup.sh and starts', lab.start_server()):
+        return
+    lab.start_app()
+    code, body = lab.connect()
+    if not check('app connects with full tunnel, kill switch, VPN DNS and post-quantum required', code == 200, code if code == 200 else body):
+        return
+    since = time.time()
+    s = wait(lambda: (lambda x: x if x.get('connected') and (x.get('autopilot') or {}).get('healthy') else None)(lab.status()), 40) or lab.status()
+    check('status reports kill switch and VPN DNS active', s.get('kill_switch') and s.get('vpn_dns_configured'), s.get('readiness', {}))
+    check('direct UDP is used on an open network', wait(lambda: lab.transport() == ('direct', True), 20), lab.transport())
+    traffic(lab, 'direct UDP')
+    lab.weblog.open('a').write('--- vpn dns\n')
+    r = lab.fetch('/', host='example.test')
+    seen = [l for l in lab.weblog.read_text().split('--- vpn dns\n')[-1].splitlines() if l.startswith('dns')]
+    check('names resolve through the VPN server only', r and r[0] == SERVER and seen and set(seen) == {f'dns {SERVER}'}, f'{r} {sorted(set(seen))}')
+    pq = wait(lambda: (lambda x: x if x.get('continuous_pq') == 'active' and x.get('pq_renewals', 0) >= 1 else None)(lab.status()), 75)
+    leaked = lab.leaks(since)
+    check('no packet left the client outside the tunnel on an open network', not leaked, f'{len(leaked)} leaked {leaked[:3]}')
+    check('post-quantum key renewal completes', pq, (pq or lab.status()).get('continuous_pq'))
+    traffic(lab, 'after key renewal')
+
+    # Repeated ON/OFF: every admission must confirm its protection.
+    refused = []
+    for _ in range(20):
+        lab.api('/api/disconnect', {})
+        code, body = lab.connect()
+        if code != 200:
+            refused.append(f'{code} {str(body).strip()}')
+    check('20 OFF/ON cycles are all accepted', not refused, refused)
+    if refused:
+        lab.connect()
+    wait(lab.tunnelled, 30)
+    since = time.time()
+
+    # Censor 1: plain VPN ports blocked.
+    lab.censor('iifname "client" udp dport { 51820, 4500, 3478 } drop')
+    t = time.monotonic()
+    ok = wait(lambda: (lambda a: a[0] in ('quic', 'http3', 'tls') and a[1])(lab.transport()) and lab.tunnelled(), 120)
+    check('plain VPN blocked: moves to a disguised transport', ok, f'{lab.transport()[0]} after {time.monotonic() - t:.0f} s')
+    traffic(lab, 'plain VPN blocked')
+
+    # Censor 2: all UDP blocked.
+    lab.censor('iifname "client" meta l4proto udp drop')
+    t = time.monotonic()
+    ok = wait(lambda: lab.transport() == ('tls', True) and lab.tunnelled(), 240)
+    check('all UDP blocked: moves to TLS on TCP 443', ok, f'{lab.transport()[0]} after {time.monotonic() - t:.0f} s')
+    traffic(lab, 'all UDP blocked')
+    lab.censor()
+
+    # Kill switch while the server is down, then recovery without help.
+    lab.save_logs('app-log-before-outage')
+    check('server stops cleanly', lab.stop(lab.srv) == 0, lab.srv.returncode)
+    down = [lab.fetch('/', timeout=3) for _ in range(5)]
+    check('server down: browsing is blocked', not any(down), down)
+    check('server restarts', lab.start_server())
+    t = time.monotonic()
+    ok = wait(lab.tunnelled, 240)
+    check('connection recovers by itself after the server returns', ok, f'{time.monotonic() - t:.0f} s')
+    leaked = lab.leaks(since)
+    check('no packet left the client outside the tunnel while blocked or recovering', not leaked, f'{len(leaked)} leaked {leaked[:3]}')
+
+    # Crash: the block must survive the app, and recover must undo it.
+    lab.save_logs('app-log-before-crash')
+    since = time.time()
+    run('pkill', '-KILL', '-f', str(lab.app_pkg / 'chimera') + ' --no-browser')
+    lab.app.wait()
+    after = [lab.fetch('/', timeout=3) for _ in range(5)]
+    check('app killed: browsing stays blocked', not any(after), after)
+    leaked = lab.leaks(since)
+    check('app killed: no packet leaves outside the tunnel', not leaked, f'{len(leaked)} leaked {leaked[:3]}')
+    p = run(*lab.inside('cli', str(lab.app_pkg / 'chimera'), 'recover'), ok=False)
+    r = lab.fetch('/')
+    check('recover restores normal networking', p.returncode == 0 and r and r[0] == CLIENT, p.stdout[-200:] + p.stderr[-200:])
+    check('recover restores the resolver', run(*lab.inside('cli', 'cat', '/etc/resolv.conf')).stdout == resolver)
+
+    # A clean second session, disconnect and exit.
+    lab.start_app()
+    code, body = lab.connect()
+    check('reconnects after recovery', code == 200 and wait(lab.tunnelled, 120), code if code == 200 else body)
+    code, body = lab.api('/api/disconnect', {})
+    r = lab.fetch('/')
+    check('OFF returns to normal networking', code == 200 and r and r[0] == CLIENT, r if code == 200 else body)
+    lab.save_logs('app-log-final')
+    check('app exits cleanly', lab.stop(lab.app) == 0, lab.app.returncode)
+    left = [n for n, now, was in (('resolver', run(*lab.inside('cli', 'cat', '/etc/resolv.conf')).stdout, resolver),
+                                  ('routing rules', run(*lab.inside('cli', 'ip', 'rule')).stdout, rules),
+                                  ('firewall', run(*lab.inside('cli', 'nft', 'list', 'ruleset')).stdout, '')) if now != was]
+    check('nothing is left behind on the client', not left, left)
+    check('server stops cleanly at the end', lab.stop(lab.srv) == 0, lab.srv.returncode)
+
+
+def main():
+    if len(sys.argv) != 4 or os.geteuid() != 0:
+        raise SystemExit(__doc__)
+    server_pkg, app_pkg, evidence = (Path(a).resolve() for a in sys.argv[1:])
+    evidence.mkdir(parents=True, exist_ok=True)
+    versions = [run(str(server_pkg / 'chimera-server'), 'version').stdout.strip(), run(str(app_pkg / 'chimera'), 'version').stdout.strip()]
+    log(f'{versions} on {os.uname().machine} Linux {os.uname().release}')
+    lab = Lab(server_pkg, app_pkg, evidence)
+    try:
+        scenario(lab)
+    except Exception as e:
+        check('scenario completed', False, repr(e))
+    finally:
+        lab.cleanup()
+    failed = [r for r in results if not r['passed']]
+    (evidence / 'results.json').write_text(json.dumps({'versions': versions, 'machine': os.uname().machine, 'kernel': os.uname().release, 'results': results}, indent=1) + '\n')
+    log(f'{len(results) - len(failed)} of {len(results)} checks passed')
+    return 1 if failed or not results else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

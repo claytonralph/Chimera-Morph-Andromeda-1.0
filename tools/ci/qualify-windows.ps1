@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: Apache-2.0
+# Native Windows qualification on a disposable machine (administrator).
+# Installs a package, checks the signed driver, and exercises the full-tunnel
+# kill switch: ON must block the internet while the server is unreachable, OFF
+# must restore it, a killed app must stay blocked, and "recover" must undo it.
+param(
+    [Parameter(Mandatory)][string]$Package,
+    [Parameter(Mandatory)][string]$Architecture,
+    [Parameter(Mandatory)][string]$ProfilePath,
+    [Parameter(Mandatory)][string]$Evidence
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+New-Item -ItemType Directory -Force -Path $Evidence | Out-Null
+$script:Results = @()
+$App = Join-Path $env:ProgramFiles 'Chimera\chimera.exe'
+
+function Check([string]$Name, [bool]$Passed, $Detail = '') {
+    $script:Results += [pscustomobject]@{ check = $Name; passed = $Passed; detail = "$Detail" }
+    $State = if ($Passed) { 'PASS' } else { 'FAIL' }
+    Write-Host "${State}: $Name $(if ("$Detail") { "($Detail)" })"
+}
+# A literal address, so the result does not depend on DNS.
+function Test-Internet {
+    $Client = New-Object Net.Sockets.TcpClient
+    try { return ($Client.ConnectAsync('1.1.1.1', 443).Wait(4000) -and $Client.Connected) } catch { return $false } finally { $Client.Dispose() }
+}
+function Wait-Internet([bool]$Wanted, [int]$Seconds) {
+    $End = (Get-Date).AddSeconds($Seconds)
+    do { if ((Test-Internet) -eq $Wanted) { return $true }; Start-Sleep 1 } while ((Get-Date) -lt $End)
+    return $false
+}
+function Start-App([string]$Name) {
+    $Out = Join-Path $env:TEMP "$Name-$([guid]::NewGuid().ToString('N')).txt"
+    $Process = Start-Process -FilePath $App -ArgumentList '--no-browser' -PassThru -WindowStyle Hidden -RedirectStandardOutput $Out -RedirectStandardError (Join-Path $Evidence "$Name-stderr.txt")
+    $null = $Process.Handle # keeps ExitCode available
+    for ($i = 0; $i -lt 60; $i++) {
+        $Text = if (Test-Path $Out) { Get-Content -Raw $Out } else { '' }
+        if ("$Text" -match '(http://[\d.]+:\d+)/?#(\S+)') { return @{ Process = $Process; Origin = $Matches[1]; Token = $Matches[2] } }
+        Start-Sleep -Milliseconds 500
+    }
+    throw 'The app did not print its control address.'
+}
+function Invoke-App($Session, [string]$Path, $Body = $null) {
+    $Request = @{ Uri = $Session.Origin + $Path; Headers = @{ Authorization = "Bearer $($Session.Token)"; Origin = $Session.Origin }; TimeoutSec = 90; UseBasicParsing = $true }
+    if ($null -ne $Body) { $Request.Method = 'POST'; $Request.ContentType = 'application/json'; $Request.Body = ($Body | ConvertTo-Json -Compress) }
+    try { return (Invoke-WebRequest @Request).Content | ConvertFrom-Json }
+    catch { throw "$Path failed: $($_.Exception.Message) $($_.ErrorDetails.Message)" }
+}
+function Save-Log($Session, [string]$Name) {
+    try { (Invoke-App $Session '/api/logs').lines | Set-Content (Join-Path $Evidence "$Name.txt") } catch { Write-Host "log not saved: $_" }
+}
+
+$Session = $null
+try {
+    $Native = $env:PROCESSOR_ARCHITECTURE.ToLowerInvariant()
+    Check 'runs natively on the package architecture' ($Native -eq $Architecture) $Native
+    & (Join-Path $Package 'Install-Chimera.ps1')
+    Check 'installer completes' (Test-Path $App)
+    $Signature = Get-AuthenticodeSignature (Join-Path $env:ProgramFiles 'Chimera\wintun.dll')
+    Check 'network driver library has a valid signature' ($Signature.Status -eq 'Valid') $Signature.SignerCertificate.Subject
+    $Version = (& $App version | Out-String).Trim()
+    Check 'installed app runs' ($LASTEXITCODE -eq 0 -and $Version -match '^Chimera \d') $Version
+    Check 'baseline: internet works before connecting' (Wait-Internet $true 20)
+
+    $Connect = @{ config = [string](Get-Content -Raw $ProfilePath) }
+    $Session = Start-App 'app'
+    $Status = Invoke-App $Session '/api/connect' $Connect
+    Check 'ON starts a full tunnel with the kill switch' ($Status.full_tunnel -and $Status.kill_switch) "full_tunnel=$($Status.full_tunnel) kill_switch=$($Status.kill_switch) dns=$($Status.vpn_dns_configured)"
+    Check 'tunnel adapter exists' ([bool](Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match 'Wintun|Chimera|WireGuard|Amnezia' -or $_.Name -match 'Chimera' }))
+    Check 'kill switch blocks the internet while the server is unreachable' (-not (Test-Internet) -and -not (Test-Internet))
+    Save-Log $Session 'app-log-connected'
+    $null = Invoke-App $Session '/api/disconnect' @{}
+    Check 'OFF restores the internet' (Wait-Internet $true 30)
+
+    $null = Invoke-App $Session '/api/connect' $Connect
+    Stop-Process -Id $Session.Process.Id -Force
+    $Session.Process.WaitForExit()
+    $Session = $null
+    Start-Sleep 2
+    Check 'app killed: the internet stays blocked' (-not (Test-Internet) -and -not (Test-Internet))
+    $Recover = (& $App recover 2>&1 | Out-String).Trim()
+    Check 'recover restores the internet' ($LASTEXITCODE -eq 0 -and (Wait-Internet $true 30)) $Recover
+
+    $Session = Start-App 'app-second'
+    $Status = Invoke-App $Session '/api/connect' $Connect
+    Check 'connects again after recovery' ([bool]$Status.kill_switch)
+    $null = Invoke-App $Session '/api/disconnect' @{}
+    Save-Log $Session 'app-log-final'
+    try { $null = Invoke-App $Session '/api/quit' @{} } catch { Write-Host "quit: $_" }
+    Check 'app exits cleanly' ($Session.Process.WaitForExit(30000) -and $Session.Process.ExitCode -eq 0) $Session.Process.ExitCode
+    $Session = $null
+    Check 'internet works after exit' (Wait-Internet $true 30)
+    $Report = & (Join-Path $Package 'Uninstall-Chimera.ps1') -Inspect | ConvertFrom-Json
+    Check 'removal review finds only installer files' ($Report.application_directory -eq 'present' -and $Report.unclassified_entries -eq 0) ($Report | ConvertTo-Json -Compress)
+}
+catch { Check 'scenario completed' $false $_ }
+finally {
+    if ($Session) { Save-Log $Session 'app-log-failure'; Stop-Process -Id $Session.Process.Id -Force -ErrorAction SilentlyContinue }
+    # Never leave the machine blocked: later steps upload the evidence.
+    if (Test-Path $App) { & $App recover 2>&1 | Out-Null }
+    @{ architecture = $Architecture; os = [Environment]::OSVersion.VersionString; results = $script:Results } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Evidence 'results.json')
+}
+$Failed = @($script:Results | Where-Object { -not $_.passed })
+Write-Host "$($script:Results.Count - $Failed.Count) of $($script:Results.Count) checks passed"
+if ($Failed.Count) { exit 1 }
+exit 0
