@@ -81,7 +81,11 @@ func TestRestoreNeverRunsUnderASession(t *testing.T) {
 		t.Fatal("restore under a live session", w.Code)
 	}
 	f.left = false
-	if err := f.app.disconnectManaged(); err != nil || f.blocked() {
+	// As the app does: the session's watcher shares this state.
+	f.app.lifecycleMu.Lock()
+	err := f.app.disconnectManaged()
+	f.app.lifecycleMu.Unlock()
+	if err != nil || f.blocked() {
 		t.Fatal("clean disconnect reported a leftover", err)
 	}
 }
