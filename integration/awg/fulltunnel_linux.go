@@ -562,7 +562,7 @@ func (m *Manager) rebindAfterRoam(cfg Config) {
 	if dev == nil {
 		return
 	}
-	if err := dev.BindUpdate(); err != nil {
+	if err := reopenSockets(dev, 5, 200*time.Millisecond); err != nil {
 		m.log("WARN", "Mobility: socket rebind after network change failed: %v", err)
 	}
 	if c := cfg.Interface.Carrier.Mode; c != "" && c != "direct" {

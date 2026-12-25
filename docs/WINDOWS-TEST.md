@@ -43,8 +43,11 @@ Within about two minutes it should reach *connected over TLS on port 443*.
 
 ## 4. Network memory
 
-Wait three minutes, press **OFF**, then **ON**. It should start directly on
+Wait half a minute, press **OFF**, then **ON**. It should start directly on
 TLS and connect within a few seconds.
+
+If you can, also join another Wi-Fi (a phone hotspot will do) while connected.
+Browsing should return by itself within about half a minute.
 
 ## 5. Kill switch
 

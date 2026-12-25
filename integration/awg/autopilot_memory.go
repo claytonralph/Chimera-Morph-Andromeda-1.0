@@ -13,6 +13,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"chimera.dev/controller/autopilot"
 )
 
 // autopilotMemory remembers, per network, what Chimera Intelligence learned
@@ -109,13 +111,12 @@ func (m *autopilotMemory) Remember(network string, model []byte) {
 	}
 }
 
-// autopilotNetworkKeys hashes the current network's identity with the server
-// key, so the same café gives a different key for a different server and the
-// file reveals neither. The first key includes the gateway's hardware
-// address; the second, without it, is the fallback when the kill switch has
-// already let that neighbour entry expire.
-func autopilotNetworkKeys(serverKey string) []string {
-	gw, mac := currentNetworkIdentity()
+// networkKeys hashes a network's identity with the server key, so the same
+// café gives a different key for a different server and the file reveals
+// neither. The first key includes the gateway's hardware address; the second,
+// without it, is the fallback when the kill switch has already let that
+// neighbour entry expire.
+func networkKeys(serverKey, gw, mac string) []string {
 	if gw == "" {
 		return nil
 	}
@@ -130,8 +131,59 @@ func autopilotNetworkKeys(serverKey string) []string {
 	return append(keys, key(gw+"|"))
 }
 
-// networkMemory binds the memory to the network seen when the session
-// started (before the kill switch hides it).
+// networkWatch tells when the device has joined another network.
+type networkWatch struct {
+	serverKey string
+	gw, mac   string // the network in use
+	newGW     string // a different one, seen once
+	newMAC    string
+}
+
+// watchNetwork starts from the network the device is on now.
+func watchNetwork(serverKey string) networkWatch {
+	w := networkWatch{serverKey: serverKey}
+	w.gw, w.mac = currentNetworkIdentity()
+	return w
+}
+
+func (w *networkWatch) keys() []string { return networkKeys(w.serverKey, w.gw, w.mac) }
+
+// look takes the identity seen now and returns the memory keys of a network
+// the device has moved to, or nil. A move counts once it has been seen twice in
+// a row. Two networks often share a gateway address such as 192.168.1.1; they
+// are told apart by its hardware address when both are known.
+func (w *networkWatch) look(gw, mac string) []string {
+	if gw == "" {
+		return nil // no network at the moment
+	}
+	if w.gw == "" {
+		w.gw, w.mac = gw, mac
+		return w.keys()
+	}
+	if gw == w.gw && (mac == "" || w.mac == "" || mac == w.mac) {
+		if w.mac == "" {
+			w.mac = mac
+		}
+		w.newGW, w.newMAC = "", ""
+		return nil
+	}
+	if gw != w.newGW || mac != w.newMAC {
+		w.newGW, w.newMAC = gw, mac
+		return nil
+	}
+	w.gw, w.mac, w.newGW, w.newMAC = gw, mac, "", ""
+	return w.keys()
+}
+
+// boundMemory is the memory for one network, and its name for the brain.
+func boundMemory(m *autopilotMemory, keys []string) (autopilot.Memory, string) {
+	if m == nil || len(keys) == 0 {
+		return nil, ""
+	}
+	return networkMemory{m: m, keys: keys}, keys[0]
+}
+
+// networkMemory binds the memory to one network.
 type networkMemory struct {
 	m    *autopilotMemory
 	keys []string

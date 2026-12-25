@@ -33,6 +33,8 @@ CLIENT, SERVER, WEB = '192.168.50.2', '198.51.100.10', '52.0.0.80'
 PREFIX = f'ce{os.getpid() % 100000}'
 NS = {n: f'{PREFIX}-{n}' for n in ('cli', 'isp', 'srv', 'net')}
 SETUP = ['CHIMERA_PUBLIC_IPV4=' + SERVER, 'CHIMERA_PUBLIC_IPV6=', 'CHIMERA_EGRESS=eth0', 'SYSTEMCTL=true']
+# Networks the client can join: its address and the router's.
+PLACES = {'home': (CLIENT, '192.168.50.1'), 'cafe': ('192.168.60.2', '192.168.60.1'), 'hotel': ('192.168.70.2', '192.168.70.1')}
 BLOB = 20 * 1024 * 1024
 
 # Website (reports the address it sees) and DNS server for the "internet".
@@ -148,7 +150,12 @@ class Lab:
             run('ip', '-n', NS['isp'], 'link', 'set', port, 'up')
             run('ip', '-n', NS[name], 'addr', 'add', addr + '/24', 'dev', 'eth0')
             run('ip', '-n', NS[name], 'link', 'set', 'eth0', 'up')
-            run('ip', '-n', NS[name], 'route', 'add', 'default', 'via', gw)
+            run('ip', '-n', NS[name], 'route', 'add', 'default', 'via', gw, 'dev', 'eth0')
+        # A client device, not a router: it must not send stray replies to an
+        # address it no longer has back out again.
+        run('ip', 'netns', 'exec', NS['cli'], 'sysctl', '-qw', 'net.ipv4.ip_forward=0')
+        for addr, gw in list(PLACES.values())[1:]:
+            run('ip', '-n', NS['isp'], 'addr', 'add', gw + '/24', 'dev', 'client')
         run('ip', 'netns', 'exec', NS['isp'], 'sysctl', '-qw', 'net.ipv4.ip_forward=1')
         # Each side gets its own resolver file and private runtime state, and
         # cannot reach the host's systemd-resolved or D-Bus.
@@ -177,6 +184,23 @@ class Lab:
     def fetch(self, path='/', host=WEB, timeout=5):
         p = run(*self.inside('cli', sys.executable, '-c', FETCH, f'http://{host}{path}', str(timeout)), ok=False, timeout=timeout + 60)
         return p.stdout.split() if p.returncode == 0 else None
+
+    def move(self, place):
+        """The device leaves its network and joins another one."""
+        addr, gw = PLACES[place]
+        run('ip', '-n', NS['cli'], 'addr', 'flush', 'dev', 'eth0')
+        time.sleep(1)
+        run('ip', '-n', NS['cli'], 'addr', 'add', addr + '/24', 'dev', 'eth0')
+        run('ip', '-n', NS['cli'], 'route', 'add', 'default', 'via', gw, 'dev', 'eth0')
+
+    def online(self, transport, limit):
+        """Seconds until browsing works through the tunnel, and whether it is on
+        the expected transport soon after."""
+        t = time.monotonic()
+        ok = wait(lambda: (lambda r: r is not None and r[0] == SERVER)(self.fetch('/', timeout=1)), limit, .2)
+        took = time.monotonic() - t
+        on = wait(lambda: self.transport() == (transport, True), 15, .5)
+        return bool(ok and on), took, f'{took:.1f} s, on {self.transport()[0]}'
 
     def censor(self, *rules):
         run('ip', 'netns', 'exec', NS['isp'], 'nft', 'delete', 'table', 'inet', 'censor', ok=False)
@@ -360,6 +384,48 @@ def scenario(lab):
     check('connection recovers by itself after the server returns', ok, f'{time.monotonic() - t:.0f} s')
     leaked = lab.leaks(since)
     check('no packet left the client outside the tunnel while blocked or recovering', not leaked, f'{len(leaked)} leaked {leaked[:3]}')
+
+    # Moving between networks, connected all the time and with OFF/ON.
+    lab.api('/api/disconnect', {})
+    lab.censor(*(f'iifname "client" ip saddr {PLACES[p][0]} meta l4proto udp drop' for p in ('cafe', 'hotel')))
+    since = time.time()
+    lab.connect()
+    ok, _, how = lab.online('direct', 60)
+    check('home: connects on direct UDP', ok, how)
+    time.sleep(25)
+    lab.move('cafe')
+    ok, took, how = lab.online('tls', 120)
+    check('moves to a network that blocks UDP while connected: back within 25 s', ok and took <= 25, how)
+    traffic(lab, 'after moving')
+    lab.move('home')
+    ok, took, how = lab.online('direct', 120)
+    check('moves back home while connected: back on direct UDP within 25 s', ok and took <= 25, how)
+    # A socket or carrier that does not survive a move shows only now and then.
+    slow = []
+    for n in range(8):
+        for place, transport in (('cafe', 'tls'), ('home', 'direct')):
+            lab.move(place)
+            ok, took, how = lab.online(transport, 60)
+            if not ok or took > 25:
+                slow.append(f'{n} {place}: {how}')
+    check('eight more round trips between the two networks', not slow, slow)
+    leaked = lab.leaks(since)
+    check('no packet left the client outside the tunnel while moving', not leaked, f'{len(leaked)} leaked {leaked[:3]}')
+    lab.api('/api/disconnect', {})
+    lab.move('cafe')
+    lab.connect()
+    ok, took, how = lab.online('tls', 120)
+    check('second visit: connects within 10 s on the transport that worked', ok and took <= 10, how)
+    lab.api('/api/disconnect', {})
+    lab.move('hotel')
+    lab.connect()
+    ok, took, how = lab.online('tls', 120)
+    check('first visit to a network that blocks UDP: connects within 20 s', ok and took <= 20, how)
+    lab.api('/api/disconnect', {})
+    lab.move('home')
+    lab.censor()
+    lab.connect()
+    wait(lab.tunnelled, 60)
 
     # Crash: the block must survive the app, and recover must undo it.
     lab.save_logs('app-log-before-crash')

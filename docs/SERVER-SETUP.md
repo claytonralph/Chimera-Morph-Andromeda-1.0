@@ -119,8 +119,9 @@ then acts on it:
 - randomises its own timing (rotations, probes, retries, checks), so Chimera
   itself forms no regular pattern a censor could learn.
 
-It notices a block within about 20 seconds, tries the faster transports
-again after ten stable minutes, and remembers per network what it learned
+It notices a block within about 20 seconds, usually sooner, tries the faster
+transports again after ten stable minutes, notices when the device joins
+another network, and remembers per network what it learned
 (the file stores only salted hashes and counts) so the next connection starts
 on what works. The tunnel, full tunnel and kill switch stay up throughout.
 The home screen and Settings > Features show what it thinks and does.

@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.4
+
+Autopilot connects and recovers faster, and learns more from less. Measured with real tunnels between isolated Linux networks:
+
+| | 1.0.3 | 1.0.4 |
+| --- | --- | --- |
+| First connection where plain VPN and UDP are blocked | 41 s | 10 s |
+| Second visit to that network | 41 s | 5 s |
+| Moving to that network while connected | not back after 41 s | 10 s |
+| Moving back to an open network while connected | not back after 60 s | 3 s |
+
+- When direct UDP stays silent for four seconds, the other transports are tried at the same time instead of one after another. Direct UDP keeps trying meanwhile.
+- Notice when the device joins another network, start afresh there and keep a separate memory for each network.
+- Windows: the route to the server follows when the device joins another network. Before, it kept pointing at the old router until the VPN was turned off and on.
+- Fix a tunnel that could stay dead after a change of network: when its port was briefly busy, the VPN's socket stayed closed, or moved to another port that the TLS and QUIC transports did not follow. 1.0.3 could be affected on Linux.
+- Remember a network after 20 seconds of use instead of three minutes, and when the VPN is turned off.
+- Do not hold it against the network when the server itself was away.
+- Look for a cheaper transport in the background, and test direct UDP for at most eight seconds. In simulation, this cuts interruptions on a network that blocks UDP from about 11 minutes to about 80 seconds in four hours.
+- Do not switch transports because of ordinary Wi-Fi packet loss. At 10% loss, 1.0.3 switched every four minutes in simulation.
+- Add a network simulator to the tests that scores Autopilot against fixed limits, and network changes to the Linux and Windows qualification.
+
 ## 1.0.3
 
 - Windows: the kill switch now stays in place if Chimera crashes or is killed. Before, Windows removed it and traffic continued outside the VPN. Restarting Windows still clears it.

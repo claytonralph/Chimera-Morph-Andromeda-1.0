@@ -39,7 +39,8 @@ func TestWindowsNetworkIdentity(t *testing.T) {
 	if gw == "" {
 		t.Skip("runner has no IPv4 default route")
 	}
-	if len(autopilotNetworkKeys("k")) == 0 {
+	w := watchNetwork("k")
+	if len(w.keys()) == 0 {
 		t.Fatal("no network keys")
 	}
 }

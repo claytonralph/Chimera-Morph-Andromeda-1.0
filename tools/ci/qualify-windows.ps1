@@ -62,6 +62,27 @@ function Invoke-Recover {
     $Text = (& $App recover 2>&1 | ForEach-Object { "$_" } | Out-String).Trim()
     return @{ Code = $LASTEXITCODE; Text = $Text }
 }
+# Another Wi-Fi as Windows shows it: the default route gets another router.
+function Get-DefaultRoute {
+    Get-NetRoute -PolicyStore ActiveStore -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.NextHop -ne '0.0.0.0' } |
+        Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+}
+function Set-Router([string]$Router) {
+    $Old = Get-DefaultRoute
+    New-NetRoute -InterfaceIndex $Old.InterfaceIndex -DestinationPrefix '0.0.0.0/0' -NextHop $Router -RouteMetric $Old.RouteMetric -PolicyStore ActiveStore | Out-Null
+    $Old | Remove-NetRoute -Confirm:$false
+}
+# Callers wrap the result in @(): PowerShell unrolls a single route.
+function Get-ServerRoutes { Get-NetRoute -PolicyStore ActiveStore | Where-Object { $_.DestinationPrefix -eq "$ServerAddress/32" } }
+function Wait-ServerRoute([string]$Router, [int]$Seconds) {
+    $End = (Get-Date).AddSeconds($Seconds)
+    do {
+        $Routes = @(Get-ServerRoutes)
+        if ($Routes.Count -eq 1 -and $Routes[0].NextHop -eq $Router) { return $true }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $End)
+    return $false
+}
 function Save-Log($Session, [string]$Name) {
     try { (Invoke-App $Session '/api/logs').lines | Set-Content (Join-Path $Evidence "$Name.txt") } catch { Write-Host "log not saved: $_" }
 }
@@ -88,6 +109,27 @@ try {
     Save-Log $Session 'app-log-connected'
     $null = Invoke-App $Session '/api/disconnect' @{}
     Check 'OFF restores the internet' (Wait-Internet $true 30)
+
+    # Joining another network while connected, and coming back.
+    $ServerAddress = [regex]::Match($Connect.config, '(?m)^Endpoint\s*=\s*([\d.]+):').Groups[1].Value
+    $Home1 = (Get-DefaultRoute).NextHop
+    $Parts = $Home1.Split('.')
+    $Other = '{0}.{1}.{2}.{3}' -f $Parts[0], $Parts[1], $Parts[2], $(if ([int]$Parts[3] -eq 2) { 3 } else { 2 })
+    $null = Invoke-App $Session '/api/connect' $Connect
+    Check 'the server is reached through the current router' (Wait-ServerRoute $Home1 5) "server $ServerAddress, router $Home1"
+    Set-Router $Other
+    Check 'another network: the route to the server follows' (Wait-ServerRoute $Other 30) "now via $((Get-ServerRoutes).NextHop -join ', ')"
+    Check 'another network: the kill switch still blocks' (-not (Test-Internet))
+    Set-Router $Home1
+    Check 'back again: the route to the server follows' (Wait-ServerRoute $Home1 30) "now via $((Get-ServerRoutes).NextHop -join ', ')"
+    Set-Router $Other
+    $null = Wait-ServerRoute $Other 30
+    Save-Log $Session 'app-log-moved'
+    Check 'the app noticed the other network' ([bool](Select-String -Quiet -Path (Join-Path $Evidence 'app-log-moved.txt') -Pattern 'joined another network'))
+    $Status = Invoke-App $Session '/api/disconnect' @{}
+    Check 'OFF on another network leaves no route behind' (-not $Status.connected -and @(Get-ServerRoutes).Count -eq 0) "$(@(Get-ServerRoutes).Count) left"
+    Set-Router $Home1
+    Check 'the internet works again on the first network' (Wait-Internet $true 30)
     $null = Invoke-App $Session '/api/connect' $Connect
 
     # Crash 1: come back by pressing ON.
