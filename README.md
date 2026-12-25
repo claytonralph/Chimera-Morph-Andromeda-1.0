@@ -51,6 +51,20 @@ The core owns application and connection policy. Carriers, operating-system adap
 
 Original local build and static-analysis checks passed. The first GitHub qualification passed the full 28-target fuzz job, both platforms’ vet and Linux staticcheck, and release integrity; the Linux Genome test and four additional Windows tests failed. See the [native runner findings](docs/R24-RUNNER-FINDINGS.md) for the correction and remaining gates. No test waiver was applied. See the [R24 local qualification record](docs/R24-LOCAL-QUALIFICATION.md) and [mandatory release checks](docs/RELEASE-QUALIFICATION.md).
 
+## Use it from Go or Python
+
+**Go:** 23 reusable parts of Chimera as one module, without the VPN backend and the QUIC transport. See the [Go module guide](tools/go_module/README.md).
+
+```sh
+go get github.com/claytonralph/Chimera-Morph-Andromeda-1.0/sdk@latest
+```
+
+**Python:** turn the installed Chimera app on and off and read its status. See the [Python guide](python/README.md) and [PyPI](https://pypi.org/project/chimera-morph/).
+
+```sh
+pip install chimera-morph
+```
+
 ## Build from source
 
 Requirements: Go **1.27.5**, Python 3 and a shell for the packaging tools.
