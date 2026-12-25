@@ -1,17 +1,18 @@
-# Public project status — 1.0.0 R24
-
-The original R24 release archives contain the 794 Go files verified against the uploaded baseline. The live source includes the subsequent native qualification corrections described in [R24 runner findings](R24-RUNNER-FINDINGS.md). The historical release assets remain unchanged and must not be presented as builds of the corrected source. The local release evidence is documented in [R24 local qualification](R24-LOCAL-QUALIFICATION.md).
+# Project status: 1.0.3
 
 | Area | Status |
 | --- | --- |
-| Windows and Linux clients | Fresh AMD64 and ARM64 builds completed locally |
-| Linux server | Fresh AMD64 and ARM64 builds completed locally |
-| Source and reusable SDK | Complete workspace, 26 SDK modules and 45 compiled packages |
-| Offline developer kit | Linux AMD64 rebuild checked; not bit-for-bit reproducible |
-| Static analysis and UI/tool tests | Original local pass; first GitHub Linux and Windows vet and Linux staticcheck passed. All 28 original GitHub fuzz targets passed |
-| Full race tests | First GitHub Linux run: 56/57 packages passed; AWG Genome test failed. Windows: diagnostic export and AWG tests failed. Corrected source pending native rerun |
-| Native Windows/Linux and ARM64 execution | Outstanding dedicated-host acceptance |
-| Public package folder | [Published R24 packages](../Releases/v1.0.0/RELEASE-NOTES.md); GitHub release signing and final qualification outstanding |
-| Remote Go registry publication | Not performed |
+| Windows app | Released for AMD64 and ARM64. Installer, tunnel adapter, kill switch and recovery tested on GitHub's Windows machines. Browsing through a live server not tested yet |
+| Linux app and server | Released for AMD64 and ARM64. Tested end to end in isolated networks, including blocked transports, crash recovery and a capture of all client packets for leaks |
+| Server installation | Tested on AMD64 and ARM64: service, second device, restart, removal |
+| Race tests, static analysis, fuzzing | Passed on GitHub, with source tests on ARM64 as well |
+| Known vulnerabilities | None found reachable from the code by the scan for 1.0.3 |
+| Go module | [Published](https://pkg.go.dev/github.com/claytonralph/Chimera-Morph-Andromeda-1.0/sdk): 23 modules in one, without the VPN backend and QUIC transport |
+| Python package | [Published](https://pypi.org/project/chimera-morph/): controls the installed app |
+| Code signing | Not done |
+| Independent security review | Not done |
+| Real mobile or censored networks, long-running use | Not tested |
 
-No claim of independent security certification is made. Local build evidence does not substitute for operational testing or the [mandatory release qualification](RELEASE-QUALIFICATION.md). The [frozen target](FROZEN-TARGET.md) retains its requirements; planned architecture, implemented code, verified behaviour and published distributions remain distinct statuses.
+What each job checks is described in [release qualification](RELEASE-QUALIFICATION.md), and what changed in each version in the [changelog](../CHANGELOG.md). Passing these tests is not a security certification. The [frozen target](FROZEN-TARGET.md) lists longer-term requirements that are not all implemented.
+
+The original 1.0.0 build is documented in its [local qualification](R24-LOCAL-QUALIFICATION.md) and [runner findings](R24-RUNNER-FINDINGS.md). Its packages do not contain the later fixes and should not be used.

@@ -8,48 +8,34 @@
 
 Chimera combines an independent policy engine with an external AmneziaWG backend, adaptive connection management and native network protection. Its desktop client presents a simple local interface while the engine manages transport selection, connection state and recovery.
 
-[Architecture](docs/ARCHITECTURE.md) · [Build from source](#build-from-source) · [Server setup](docs/SERVER-SETUP.md) · [Release qualification](docs/RELEASE-QUALIFICATION.md) · [VTM Labs](https://vtmlabs.top)
+[Download](#download) · [Getting started](#getting-started) · [Go and Python](#use-it-from-go-or-python) · [Status](#status) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [VTM Labs](https://vtmlabs.top)
 
 [![CI](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/workflows/ci.yml/badge.svg)](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/chimera-morph)](https://pypi.org/project/chimera-morph/)
+[![Go module](https://pkg.go.dev/badge/github.com/claytonralph/Chimera-Morph-Andromeda-1.0/sdk.svg)](https://pkg.go.dev/github.com/claytonralph/Chimera-Morph-Andromeda-1.0/sdk)
 
-## What is in this repository?
+## Download
 
-- **Full R24 source** for the Windows and Linux desktop client, Linux server, independent core, platform components and backend integration.
-- **Autopilot and Morph:** connection monitoring, adaptive transport selection and traffic-shaping modules.
-- **Transport layer:** direct UDP, QUIC/HTTP3 and TCP/TLS paths through the current backend integration.
-- **Security components:** hybrid ML-KEM-768 and X25519 key-renewal logic, private configuration storage, network protection and recovery.
-- **Developer tooling:** pinned dependency preparation, CI, packaging, regression tests, SDK assembly and offline developer-kit assembly.
+**Current version: 1.0.3** (pre-release). All files and checksums are on the [release page](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/tag/v1.0.3).
 
-These describe the implementation and build scope, not a guarantee of security, reliability or interoperability on every network.
+| | Intel/AMD (AMD64) | ARM64 |
+| --- | --- | --- |
+| Windows app | [zip](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.3/chimera-1.0.3-windows-amd64.zip) | [zip](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.3/chimera-1.0.3-windows-arm64.zip) |
+| Linux app | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.3/chimera-1.0.3-linux-amd64.tar.gz) | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.3/chimera-1.0.3-linux-arm64.tar.gz) |
+| Linux server | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.3/chimera-server-1.0.3-linux-amd64.tar.gz) | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.3/chimera-server-1.0.3-linux-arm64.tar.gz) |
 
-## Architecture
+Do not use 1.0.0 or 1.0.1: their Windows app cannot connect. In 1.0.2, if the Windows app crashes, traffic continues without the VPN.
 
-![Frozen target architecture](docs/media/chimera-andromeda-architecture.svg)
+## Getting started
 
-*Conceptual frozen architecture; the implementation map below describes R24.*
+Chimera connects to a server that you run yourself.
 
-The core owns application and connection policy. Carriers, operating-system adapters and the VPN backend are separate component boundaries. The [R24 implementation map](docs/ARCHITECTURE.md) identifies the actual modules; the [frozen architecture target](docs/FROZEN-TARGET.md) retains the longer-term requirements, including privilege separation, multipath and a second backend.
+1. **Server:** set up a Linux server with one command. Follow the [server setup guide](docs/SERVER-SETUP.md); it also creates the profile for your first device.
+2. **Windows app:** unpack the zip and run `Install-Chimera.cmd`. See [Testing Chimera on Windows](docs/WINDOWS-TEST.md).
+3. **Linux app:** unpack the archive and run `sudo ./chimera`.
+4. Add the profile in the app and press **ON**.
 
-## Platforms and distribution
-
-![Platform architecture targets](docs/media/chimera-andromeda-platforms.svg)
-
-| Deliverable | AMD64 | ARM64 | Description |
-| --- | --- | --- | --- |
-| Windows desktop | Build passed | Build passed | CMD/PowerShell installer and local desktop web UI |
-| Linux desktop | Build passed | Build passed | Native executable with local desktop web UI |
-| Linux server | Build passed | Build passed | Server executable and systemd setup |
-| Complete source | Included | Included | Go workspace, tools, deployment and documentation |
-| Go SDK | 26 modules | 45 packages | Reusable local workspace modules |
-| Developer kit | Linux AMD64 | — | Source, SDK, Go toolchain and pinned offline dependencies |
-
-**Current source version: 1.0.3.** Use it instead of 1.0.0 and 1.0.1: those packages cannot connect on Windows, and their installed Linux server does not start its port 443 transports or VPN DNS. See the [changelog](CHANGELOG.md).
-
-**Version 1.0.0 (R24): build-complete candidate.** The [release folder](Releases/v1.0.0/RELEASE-NOTES.md) contains the six application/server builds, full source, SDK, split developer kit, evidence and SHA-256 manifests. Follow the [reconstruction instructions](Releases/v1.0.0/RELEASE-NOTES.md) for the developer kit. These packages are the original R24 build, not a build of the subsequent native qualification corrections on main. Native qualification, rebuild and signing are pending; a checked-in package folder is not an independently certified or signed release. Track current engineering runs in [GitHub Actions](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions).
-
-## Local engineering evidence
-
-Original local build and static-analysis checks passed. The first GitHub qualification passed the full 28-target fuzz job, both platforms’ vet and Linux staticcheck, and release integrity; the Linux Genome test and four additional Windows tests failed. See the [native runner findings](docs/R24-RUNNER-FINDINGS.md) for the correction and remaining gates. No test waiver was applied. See the [R24 local qualification record](docs/R24-LOCAL-QUALIFICATION.md) and [mandatory release checks](docs/RELEASE-QUALIFICATION.md).
+Keep profiles and private keys confidential.
 
 ## Use it from Go or Python
 
@@ -64,6 +50,41 @@ go get github.com/claytonralph/Chimera-Morph-Andromeda-1.0/sdk@latest
 ```sh
 pip install chimera-morph
 ```
+
+## What is in this repository?
+
+- **Full source** for the Windows and Linux desktop client, Linux server, independent core, platform components and backend integration.
+- **Autopilot and Morph:** connection monitoring, adaptive transport selection and traffic-shaping modules.
+- **Transport layer:** direct UDP, QUIC/HTTP3 and TCP/TLS paths through the current backend integration.
+- **Security components:** hybrid ML-KEM-768 and X25519 key-renewal logic, private configuration storage, network protection and recovery.
+- **Developer tooling:** pinned dependency preparation, CI, packaging, regression tests, SDK assembly and offline developer-kit assembly.
+
+These describe the implementation and build scope, not a guarantee of security, reliability or interoperability on every network.
+
+## Architecture
+
+![Frozen target architecture](docs/media/chimera-andromeda-architecture.svg)
+
+*Conceptual target architecture; the implementation map below describes the current code.*
+
+The core owns application and connection policy. Carriers, operating-system adapters and the VPN backend are separate component boundaries. The [implementation map](docs/ARCHITECTURE.md) identifies the actual modules; the [frozen architecture target](docs/FROZEN-TARGET.md) retains the longer-term requirements, including privilege separation, multipath and a second backend.
+
+## Platforms and distribution
+
+![Platform architecture targets](docs/media/chimera-andromeda-platforms.svg)
+
+## Status
+
+Chimera is experimental. Version 1.0.3 passed all 18 jobs of its CI, package build and [qualification](docs/RELEASE-QUALIFICATION.md) on GitHub's machines, for AMD64 and ARM64.
+
+| Tested | Not tested yet |
+| --- | --- |
+| Linux app through a Linux server: full tunnel, DNS, switching transport when blocked, no leaked packets | Browsing from a Windows device through a live server |
+| Windows installer, tunnel adapter and kill switch, also after a crash | Real mobile or censored networks |
+| Server installation, restart and removal | Long-running stability |
+| Race tests, fuzzing and a scan for known vulnerabilities | Independent security review |
+
+The packages are not code-signed, so Windows may warn before running them. Details are in the [project status](docs/PROJECT-STATUS.md).
 
 ## Build from source
 
@@ -82,14 +103,6 @@ Preparation verifies the pinned upstream modules and introduces local workspace 
 
 To build distribution packages, see the scripts in [tools/ci](tools/ci), including `package-app.sh`, `package-server.sh` and `package-extras.py`. Contributor checks and their prerequisites are documented in [CONTRIBUTING.md](CONTRIBUTING.md). Local builds alone do not release binaries.
 
-## Getting started
-
-- **Linux server:** follow the [server setup guide](docs/SERVER-SETUP.md) on an authorised Linux host.
-- **Windows client:** use the packaged installer; follow the [Windows acceptance plan](docs/WINDOWS-TEST.md).
-- **Linux client:** run the built client on a suitable Linux host, follow its local interface and add a device profile from a server you administer.
-
-Keep device profiles and private keys confidential.
-
 ## Explore the source
 
 | Component | Purpose |
@@ -100,6 +113,7 @@ Keep device profiles and private keys confidential.
 | [integration](integration) | AmneziaWG adapter and configuration compatibility |
 | [platform](platform) | Configuration storage and resource monitoring |
 | [deploy](deploy) | Windows installation and Linux server deployment |
+| [python](python) | The `chimera-morph` Python package |
 | [tools](tools) | CI, source preparation, boundary checks and packaging |
 | [docs](docs) | Architecture, status, release gates and engineering history |
 
