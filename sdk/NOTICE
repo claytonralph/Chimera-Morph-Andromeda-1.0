@@ -1,0 +1,25 @@
+Project Chimera
+Copyright 2026 The Chimera Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE),
+except for the files listed below, which contain code derived from
+wireguard-go or amneziawg-go and remain under the MIT licence
+(see LICENSE-UPSTREAM-MIT). Each of those files carries an
+"SPDX-License-Identifier: MIT" header and its WireGuard attribution.
+
+  platform/wfpguard/rules_windows.go
+  platform/wfpguard/types_windows.go
+  platform/wfpguard/types_windows_32.go
+  platform/wfpguard/types_windows_64.go
+  platform/wfpguard/types_windows_test.go
+
+wireguard-go: Copyright (C) 2017-2026 WireGuard LLC. MIT licence.
+amneziawg-go: Copyright (C) WireGuard LLC and the AmneziaWG authors. MIT licence.
+Both are used as separate Go modules, not included in this repository; the
+AmneziaWG module is copied from the Go module cache at build time and keeps
+its own LICENSE. WireGuard is a registered trademark of Jason A. Donenfeld.
+
+Third-party Go dependencies keep their own licences; see
+THIRD-PARTY-NOTICES.md, and THIRD-PARTY-LICENSES.txt for the full licence
+text of every third-party module linked into the binaries. The prebuilt Wintun driver is distributed under the
+Wintun prebuilt-binaries licence and must be shipped with that licence text.

@@ -1,0 +1,13 @@
+# Deterministic fault laboratory
+
+Licensed under Apache-2.0.
+
+Test-only package `chimera.dev/controller/testkit/faultlab`. No new module or production dependencies. No real sockets, OS commands, firewall changes, goroutines in the scenario runner, network privileges or backend dependencies. It is not a VPN, network emulator, automatic recovery engine or native qualification runner.
+
+`Run(ctx, start, script)` validates the complete script before executing synchronous actions, in increasing virtual time order. Steps at the same time run in slice order. It returns an ordered trace and the first action error, retaining that error through `errors.Is/As`. Cancellation is checked between actions; callbacks must return on their own and be bounded. Panics are not swallowed. The runner does not control real clocks or timers in systems under test. Actions may pass the supplied timestamps to components supporting explicit observation time. No sleeps are necessary. Maximum 100,000 steps over seven virtual days; names are caller-owned, non-secret test labels. Error causes are not sanitised; do not use production credentials or logs in fixtures. Do not mutate a script concurrently with `Run`.
+
+`NewLink()` constructs a two-endpoint fixture. `SetPath(from, up)` controls one direction of delivery; `StopReceiver(side)` models a dead receiver without closing the opposite direction; `FailNextOpens(side, n)` schedules explicit rebind failures; `Rebind(side)` simulates one requested socket open; `Send(from)` delivers or drops one abstract packet; `Snapshot()` returns counters and fixture state. A successful rebind cannot restore a blocked path. The fixture never automatically retries, never determines a recovery budget and does not implement crypto, OS-specific socket semantics or packet payloads. Counters count abstract attempts, not bytes or encrypted exchanges. Concurrent calls are protected but concurrent ordering is not deterministic. For delayed completions, retain the original ticket in a scenario action and deliver its result later; the actual system under test must reject obsolete tickets, not the fixture.
+
+Use only from tests and private test programs. Do not link this package into runtime executables or expose fault actions through runtime APIs. Existing AWG and native qualification tests remain authoritative for real recovery and security enforcement.
+
+Run from `chimera-core/controller` with pinned Go 1.27.5, `GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly`: `go test -race -count=5 ./testkit/faultlab`, `go vet ./testkit/faultlab`, and `go test -race ./...`.
