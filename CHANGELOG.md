@@ -8,7 +8,7 @@ Autopilot connects and recovers faster, and learns more from less. Measured with
 | --- | --- | --- |
 | First connection where plain VPN and UDP are blocked | 41 s | 10 s |
 | Second visit to that network | 41 s | 5 s |
-| Moving to that network while connected | not back after 41 s | 10 s |
+| Moving to that network while connected | not back after 41 s | 10 to 13 s |
 | Moving back to an open network while connected | not back after 60 s | 3 s |
 
 - When direct UDP stays silent for four seconds, the other transports are tried at the same time instead of one after another. Direct UDP keeps trying meanwhile.
