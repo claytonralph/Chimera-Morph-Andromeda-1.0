@@ -90,6 +90,9 @@ type AutopilotProfile struct {
 	// SiteKey (server only) is its base64 PKCS#8 DER key, SiteDir (server
 	// only, optional) the folder of the website's files.
 	Site, SiteKey, SiteDir string
+	// Tunnels (client only) is how many connections are kept open at once:
+	// the one in use and ready ones. 0 means the default, 1 keeps none ready.
+	Tunnels int
 }
 
 // Rungs lists the configured transports in ladder order, direct first.

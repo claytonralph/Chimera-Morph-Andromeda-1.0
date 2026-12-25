@@ -165,6 +165,8 @@ type AutopilotStatus struct {
 	Switches   int                  `json:"switches"`
 	Remembered string               `json:"remembered,omitempty"`
 	Rungs      []AutopilotRungState `json:"rungs"`
+	// Ready lists the transports of the backup connections that are open.
+	Ready []string `json:"ready"`
 	// Chimera Intelligence: hypotheses about the adversary, the
 	// countermeasures in force, and the Morph shaping posture.
 	Threats            []AutopilotThreat `json:"threats"`

@@ -352,3 +352,29 @@ func TestLabMemoryFollowsANetworkThatStoppedBlocking(t *testing.T) {
 		t.Errorf("next start on %s, want direct", to)
 	}
 }
+
+// The client moved the tunnel to a ready connection by itself: the brain has
+// to go on from there, without going back to the dead transport.
+func TestLabMovedToAReadyTunnel(t *testing.T) {
+	mem := memMap{}
+	blocked := false
+	l := newLab(t, mem, "cafe", func(x lane, _ time.Duration) bool { return !blocked || x.rung == RungTLS })
+	l.run(2 * time.Minute)
+	if !l.b.Settled() || l.b.Starting() {
+		t.Fatal("a working connection is not reported as settled")
+	}
+	blocked = true
+	l.now = l.now.Add(3 * time.Second)
+	l.b.Moved(l.now, RungTLS, false)
+	l.cur = lane{rung: RungTLS}
+	l.dark = 0
+	l.run(9 * time.Minute)
+	if l.cur.rung != RungTLS || l.dark != 0 {
+		t.Errorf("after the move: on %v, %s without a connection", l.cur, l.dark)
+	}
+	l.b.Close()
+	b, _ := New(LadderOrder[:4], Config{DirectEndpoints: labPorts}, mem, "cafe")
+	if s := b.Status(l.now); len(s.Rungs) != 4 {
+		t.Error("the model was damaged")
+	}
+}

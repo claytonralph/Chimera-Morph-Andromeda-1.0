@@ -65,8 +65,8 @@ func ValidateWindowsProtectedIPv4Plan(p WindowsProtectedIPv4Plan) error {
 	if p.Guard != nil && (p.Guard.Apply == nil || p.Guard.Verify == nil) {
 		return errors.New("kill-switch guard must apply and verify")
 	}
-	if len(p.Endpoints) < 1 || len(p.Endpoints) > 16 {
-		return errors.New("full tunnel requires 1 to 16 transport endpoints")
+	if len(p.Endpoints) < 1 || len(p.Endpoints) > maxTransportEndpoints {
+		return fmt.Errorf("full tunnel requires 1 to %d transport endpoints", maxTransportEndpoints)
 	}
 	seen := map[string]bool{}
 	for _, e := range p.Endpoints {
@@ -450,3 +450,7 @@ $ip = @(Get-NetIPInterface -InterfaceAlias $alias -AddressFamily IPv4 -PolicySto
 if ($got -ne '%s' -or $ip.Count -ne 1 -or (%s)) { throw 'tunnel DNS and metric readback unconfirmed' };
 Write-Output 'DNS-RESTORED'`, qiface, dns, metric, strings.Join(want, ","), check)
 }
+
+// maxTransportEndpoints covers 17 direct endpoints and three carriers on each
+// address.
+const maxTransportEndpoints = 68
