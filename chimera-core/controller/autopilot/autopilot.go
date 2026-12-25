@@ -103,6 +103,15 @@ type Config struct {
 	// StandbyMin/StandbyMax bound the random interval between background
 	// checks of the next-best transport while healthy.
 	StandbyMin, StandbyMax time.Duration
+	// HedgeAfter: direct UDP that stays completely silent this long after
+	// starting is raced against the carriers instead of being waited for.
+	HedgeAfter time.Duration
+	// QuietLimit: silence that counts as a cut on a direct path that was
+	// losing almost nothing.
+	QuietLimit time.Duration
+	// DirectTrial is how long a trial of direct UDP may interrupt a working
+	// carrier.
+	DirectTrial time.Duration
 	// TimerCheckAfter is how long a kill-timer rotation runs before one
 	// rotation is skipped on purpose to check the timer is still real.
 	TimerCheckAfter time.Duration
@@ -117,10 +126,11 @@ func Defaults() Config {
 		Probation: 25 * time.Second, DirectProbation: 20 * time.Second, SpareProbation: 8 * time.Second, FailThreshold: 3,
 		RxWindow: 12 * time.Second, HandshakeMaxAge: 200 * time.Second,
 		BackoffBase: 2 * time.Minute, BackoffMax: 30 * time.Minute,
-		PreferredRetry: 10 * time.Minute, StableRemember: 3 * time.Minute,
+		PreferredRetry: 10 * time.Minute, StableRemember: 20 * time.Second,
 		QualityDwell: 30 * time.Second, QualityBackoff: 5 * time.Minute,
 		RaceCandidates: 3, StandbyMin: 3 * time.Minute, StandbyMax: 7 * time.Minute,
 		TimerCheckAfter: 5 * time.Minute,
+		HedgeAfter:      4 * time.Second, QuietLimit: 7 * time.Second, DirectTrial: 8 * time.Second,
 	}
 }
 
@@ -154,6 +164,9 @@ func (c Config) withDefaults() Config {
 		c.StandbyMax = c.StandbyMin
 	}
 	set(&c.TimerCheckAfter, d.TimerCheckAfter)
+	set(&c.HedgeAfter, d.HedgeAfter)
+	set(&c.QuietLimit, d.QuietLimit)
+	set(&c.DirectTrial, d.DirectTrial)
 	if c.Rand == nil {
 		c.Rand = rand.Float64
 	}
@@ -171,6 +184,10 @@ type Decision struct {
 	// Race: open all these carriers at once (To is the first) and put the
 	// tunnel on the first that connects; report with RaceResult.
 	Race []string
+	// WithDirect: direct UDP takes part in the race. The tunnel stays on it,
+	// moved to the server's next direct port, and it wins if it carries
+	// anything before a carrier is chosen.
+	WithDirect bool
 	// Standby: open this carrier's connection in the background, without the
 	// tunnel, and report the outcome in Observation.Standby.
 	Standby string
@@ -276,6 +293,16 @@ type Brain struct {
 	assessment    intelligence.Assessment
 	plan          intelligence.Plan
 	pendingRotate bool
+	// racing direct UDP against the carriers
+	hedged  bool // done since direct UDP last worked
+	hedging bool // a race with direct UDP is under way
+	clean   bool // the active path was losing almost nothing when last healthy
+	// trials of a cheaper transport
+	trialWant    string // carrier being checked in the background first
+	trialReady   string // carrier whose check succeeded
+	directTrials int
+	episode      episode
+	worked       map[string]bool // transports that carried traffic on this network this session
 }
 
 // New builds a brain for the given rungs (any order; they are sorted into
@@ -307,22 +334,8 @@ func New(rungs []string, cfg Config, mem Memory, network string) (*Brain, error)
 			names[j], names[j-1] = names[j-1], names[j]
 		}
 	}
-	b := &Brain{cfg: cfg.withDefaults(), names: names, mem: mem, netKey: network, rungs: map[string]*rungState{}}
-	b.checkGap = b.cfg.TimerCheckAfter
-	for _, n := range names {
-		b.rungs[n] = &rungState{}
-	}
-	var remembered *intelligence.Model
-	if mem != nil && network != "" {
-		if raw, ok := mem.Recall(network); ok {
-			var m intelligence.Model
-			if json.Unmarshal(raw, &m) == nil {
-				remembered = &m
-			}
-		}
-	}
-	b.intel = intelligence.NewEngine(names, remembered)
-	b.refresh()
+	b := &Brain{cfg: cfg.withDefaults(), names: names}
+	b.enter(mem, network)
 	return b, nil
 }
 
@@ -386,6 +399,7 @@ func (b *Brain) Start(now time.Time) Decision {
 }
 
 func (b *Brain) switchTo(to, reason string, rotate bool) Decision {
+	b.trialWant, b.trialReady = "", ""
 	if to != b.cur {
 		b.switches++
 		b.stableSince = time.Time{}
@@ -433,6 +447,9 @@ func (b *Brain) probation() time.Duration {
 		return b.cfg.SpareProbation
 	}
 	if b.cur == RungDirect {
+		if b.trial {
+			return b.cfg.DirectTrial
+		}
 		return b.cfg.DirectProbation
 	}
 	return b.cfg.Probation
@@ -447,9 +464,18 @@ func (b *Brain) Observe(o Observation) Decision {
 		} else {
 			b.intel.CarrierUnreachable(c.Rung, c.Err)
 		}
+		if c.Rung == b.trialWant {
+			b.trialWant = ""
+			if c.Connected {
+				b.trialReady = c.Rung
+			} else {
+				b.cool(c.Rung, now)
+			}
+		}
 	}
 	if o.Diagnosis != nil {
 		b.intel.Diagnosed(*o.Diagnosis)
+		b.diagnosed(now, *o.Diagnosis)
 		b.serverAnswers(now, o.Diagnosis.ServerTCP)
 	}
 	if o.NetworkDown {
@@ -467,7 +493,7 @@ func (b *Brain) Observe(o Observation) Decision {
 		b.intel.Diagnosed(intelligence.Diagnosis{LocalNetwork: true})
 		b.refresh()
 		// The old connection died with the network; start it afresh.
-		b.established = false
+		b.established, b.hedged = false, false
 		return b.switchTo(b.cur, "network is back: reconnecting "+b.cur, false)
 	}
 	if b.awaitBase {
@@ -485,7 +511,7 @@ func (b *Brain) Observe(o Observation) Decision {
 	}
 	fresh := !o.LastHandshake.IsZero() && now.Sub(o.LastHandshake) <= b.cfg.HandshakeMaxAge
 	receiving := !b.lastRxAt.IsZero() && now.Sub(b.lastRxAt) <= b.cfg.RxWindow
-	b.healthy = o.TransportUp && fresh && receiving
+	b.healthy = o.TransportUp && fresh && receiving && !(b.established && b.cut(now))
 
 	b.intel.CarrierError(b.cur, o.CarrierError)
 	if b.established {
@@ -503,7 +529,9 @@ func (b *Brain) Observe(o Observation) Decision {
 	if b.healthy {
 		b.bad = 0
 		if !b.established {
-			b.established = true
+			b.established, b.hedged = true, false
+			b.settle(now)
+			b.worked[b.cur] = true
 			b.intel.Established(b.cur)
 			b.rungs[b.cur].failures, b.rungs[b.cur].backoffUntil = 0, time.Time{}
 			if b.spareAttempt {
@@ -518,6 +546,9 @@ func (b *Brain) Observe(o Observation) Decision {
 			if b.trial {
 				b.trial, b.returnTo = false, ""
 			}
+		}
+		if n, loss, _ := b.intel.Quality(b.cur); n > 0 && now.Sub(b.lastRxAt) < 4*time.Second {
+			b.clean = n >= 8 && loss <= 0.07
 		}
 		b.refresh()
 		if b.intel.ShapeTick(now, b.assessment, b.cfg.Rand) {
@@ -544,25 +575,40 @@ func (b *Brain) Observe(o Observation) Decision {
 		if now.After(b.nextDiag) {
 			// Nothing to try yet: keep the reading current (a server that
 			// went fully unreachable, a network that came back).
-			b.nextDiag = now.Add(b.jitter(time.Minute, 0.3))
+			b.nextDiag = now.Add(b.jitter(b.diagEvery(), 0.3))
 			return Decision{Diagnose: true}
 		}
 		return Decision{}
 	}
 	if b.established {
 		b.bad++
-		if b.bad >= b.cfg.FailThreshold {
+		if b.bad >= b.cfg.FailThreshold || b.cut(now) {
 			life := time.Duration(0)
 			if !b.firstRxAt.IsZero() && b.lastRxAt.After(b.firstRxAt) {
 				life = b.lastRxAt.Sub(b.firstRxAt)
 			}
+			b.beginEpisode()
 			b.intel.Died(b.cur, life)
+			b.failed(b.cur)
+			b.established = false
 			return b.fail(now, fmt.Sprintf("%s stopped carrying traffic after %s", b.cur, life.Round(time.Second)))
 		}
 		return Decision{}
 	}
+	if b.cur == RungDirect && b.canHedge(now) && b.lastRxAt.IsZero() {
+		// Nothing at all has come back. Rather than waiting out the whole
+		// probation, put the carriers in play while direct UDP keeps trying.
+		wait := b.cfg.HedgeAfter
+		if !o.LastHandshake.IsZero() && !o.LastHandshake.Before(b.activatedAt) {
+			wait *= 2 // the server answered: data may only be slow
+		}
+		if now.Sub(b.activatedAt) >= wait {
+			return b.hedge(now, fmt.Sprintf("direct has been silent for %s", now.Sub(b.activatedAt).Round(time.Second)))
+		}
+	}
 	if now.Sub(b.activatedAt) >= b.probation() {
 		b.intel.NeverConnected(b.cur)
+		b.failed(b.cur)
 		return b.fail(now, fmt.Sprintf("%s carried no traffic within %s", b.cur, b.probation()))
 	}
 	return Decision{}
@@ -586,7 +632,11 @@ func (b *Brain) throughput(o Observation) {
 }
 
 func (b *Brain) remember() {
-	if raw, err := json.Marshal(b.intel.Model()); err == nil {
+	m := b.intel.Model()
+	if b.episode.open {
+		m = b.episode.before // unresolved: what is failing now may not be this network's doing
+	}
+	if raw, err := json.Marshal(m); err == nil {
 		b.mem.Remember(b.netKey, raw)
 	}
 }
@@ -637,11 +687,27 @@ func (b *Brain) whenHealthy(now time.Time) Decision {
 		// already knows about it (two degraded UDP transports: go to TCP).
 		b.intel.Degraded(b.cur)
 		b.refresh()
+		if now.Sub(b.lastRxAt) > b.cfg.QuietLimit {
+			// Not slow but silent: do not bet on one transport.
+			b.rungs[b.cur].backoffUntil = now.Add(b.cfg.QualityBackoff)
+			b.established = false
+			d := b.choose(now, b.cur, b.cur+" has gone silent")
+			d.Diagnose = true
+			return d
+		}
 		if next := b.next(now, b.cur); next != "" {
 			rs := b.rungs[b.cur]
 			rs.backoffUntil = now.Add(b.cfg.QualityBackoff)
 			b.trial, b.returnTo = true, b.cur
 			return b.switchTo(next, fmt.Sprintf("%s is degraded (throttling suspected): trying %s", b.cur, next), false)
+		}
+	}
+	if n := b.trialReady; n != "" {
+		b.trialReady = ""
+		if b.eligible(n, now) && b.rank(n) < b.rank(b.cur) {
+			b.trial, b.returnTo = true, b.cur
+			b.stableSince = now
+			return b.switchTo(n, n+" connects again and is cheaper: trying it", false)
 		}
 	}
 	if b.retryIn > 0 && now.Sub(b.stableSince) >= b.retryIn {
@@ -652,11 +718,24 @@ func (b *Brain) whenHealthy(now time.Time) Decision {
 			if b.rank(n) >= b.rank(b.cur) {
 				continue
 			}
-			if b.eligible(n, now) {
-				b.trial, b.returnTo = true, b.cur
-				b.stableSince = now // one trial per stable period
-				return b.switchTo(n, fmt.Sprintf("stable on %s for %s: checking whether %s works again", b.cur, b.retryIn.Round(time.Second), n), false)
+			if !b.eligible(n, now) {
+				continue
 			}
+			b.stableSince = now // one trial per stable period
+			reason := fmt.Sprintf("stable on %s for %s: checking whether %s works again", b.cur, b.retryIn.Round(time.Second), n)
+			if n != RungDirect {
+				// Open its connection in the background first, so a carrier
+				// that is still blocked costs the user nothing.
+				b.trialWant = n
+				return Decision{Standby: n, Reason: reason}
+			}
+			// Direct UDP is the tunnel itself and has to be tried in place:
+			// briefly, one port at a time, main and spare in turn.
+			b.trial, b.returnTo = true, b.cur
+			b.established = false
+			spare := b.directTrials%2 == 1 && b.cfg.DirectEndpoints > 1
+			b.directTrials++
+			return b.switchTo(n, reason, spare)
 		}
 	}
 	early := b.plan.EarlyStandby && !now.Before(b.earlyStandbyAt)
@@ -692,7 +771,10 @@ func (b *Brain) next(now time.Time, skip string) string {
 }
 
 func (b *Brain) fail(now time.Time, reason string) Decision {
-	if b.cur == RungDirect && b.spareTries < b.cfg.DirectEndpoints-1 {
+	if b.cur == RungDirect && b.cfg.DirectEndpoints > 1 && b.canHedge(now) {
+		return b.hedge(now, reason)
+	}
+	if b.cur == RungDirect && !b.trial && b.spareTries < b.cfg.DirectEndpoints-1 {
 		// Port hopping: try the next server port before leaving direct UDP.
 		b.spareTries++
 		b.established = false
@@ -705,13 +787,7 @@ func (b *Brain) fail(now time.Time, reason string) Decision {
 		b.timerCheck = false
 		reason += " (the kill timer is confirmed)"
 	}
-	rs := b.rungs[b.cur]
-	rs.failures++
-	backoff := b.cfg.BackoffBase << (rs.failures - 1)
-	if backoff > b.cfg.BackoffMax || backoff <= 0 {
-		backoff = b.cfg.BackoffMax
-	}
-	rs.backoffUntil = now.Add(b.jitter(backoff, 0.2))
+	b.cool(b.cur, now)
 	b.refresh()
 	if b.trial && b.returnTo != "" && b.returnTo != b.cur {
 		back := b.returnTo
@@ -749,7 +825,7 @@ func (b *Brain) choose(now time.Time, skip, reason string) Decision {
 	switch len(race) {
 	case 0:
 		b.waiting = true
-		b.nextDiag = now.Add(b.jitter(time.Minute, 0.3))
+		b.nextDiag = now.Add(b.jitter(b.diagEvery(), 0.3))
 		b.lastReason = reason + "; every transport is cooling down, staying on " + b.cur
 		return Decision{Reason: b.lastReason}
 	case 1:
@@ -764,21 +840,49 @@ func (b *Brain) choose(now time.Time, skip, reason string) Decision {
 // none connected) and the outcome of every entrant. Call Activated after it
 // when there is a winner.
 func (b *Brain) RaceResult(now time.Time, winner string, checks []CarrierCheck) Decision {
+	hedging := b.hedging
+	b.hedging = false
+	if hedging && winner == RungDirect {
+		// Carriers that were still connecting prove nothing.
+		for _, c := range checks {
+			if c.Connected && c.Rung != RungDirect {
+				b.intel.CarrierReachable(c.Rung)
+			}
+		}
+		b.pendingRotate = b.cfg.DirectEndpoints > 1 // it answered on the next port
+		b.established = false
+		b.lastReason = "direct answered during the race"
+		b.refresh()
+		return Decision{}
+	}
+	checked := checks
+	checks = nil
+	for _, c := range checked {
+		if c.Rung != RungDirect {
+			checks = append(checks, c)
+		}
+	}
 	for _, c := range checks {
 		if c.Connected {
 			b.intel.CarrierReachable(c.Rung)
 			continue
 		}
 		b.intel.CarrierUnreachable(c.Rung, c.Err)
-		rs := b.rungs[c.Rung]
-		if rs != nil {
-			rs.failures++
-			backoff := b.cfg.BackoffBase << (rs.failures - 1)
-			if backoff > b.cfg.BackoffMax || backoff <= 0 {
-				backoff = b.cfg.BackoffMax
-			}
-			rs.backoffUntil = now.Add(b.jitter(backoff, 0.2))
+		b.failed(c.Rung)
+		b.cool(c.Rung, now)
+	}
+	if hedging {
+		if !b.episode.failed[RungDirect] {
+			b.intel.NeverConnected(RungDirect)
+			b.failed(RungDirect)
 		}
+		if winner == "" {
+			return b.fail(now, "neither direct nor any raced carrier carried traffic")
+		}
+		b.cool(RungDirect, now)
+		b.switches++
+		b.stableSince = time.Time{}
+		b.onSpare, b.spareTries = false, 0
 	}
 	b.refresh()
 	if winner != "" {

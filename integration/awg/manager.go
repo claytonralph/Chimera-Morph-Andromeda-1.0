@@ -216,12 +216,12 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 	}
 	autopilotClient := cfg.Interface.Autopilot.Enabled && !profileAutopilotServer(cfg)
 	var apBind *autopilotBind
-	var apNetwork []string
+	var apNetwork networkWatch
 	if autopilotClient {
 		apBind = newAutopilotBind(bind)
 		bind = apBind
 		// Read the network before routes and the kill switch change the view.
-		apNetwork = autopilotNetworkKeys(cfg.Peers[0].PublicKey)
+		apNetwork = watchNetwork(cfg.Peers[0].PublicKey)
 	}
 	dev := awgdevice.NewDevice(wrappedTun, bind, logger)
 	if clientPinsEndpoint(cfg) {

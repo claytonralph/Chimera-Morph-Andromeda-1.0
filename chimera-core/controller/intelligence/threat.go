@@ -92,6 +92,7 @@ type RungStats struct {
 const (
 	modelVersion  = 1
 	sessionDecay  = 0.7 // older sessions weigh less
+	untriedDecay  = 0.9 // for a transport the session did not try
 	maxLifetimes  = 6
 	probeWindow   = 15 // probes per quality window
 	minQualityObs = 8
@@ -176,6 +177,8 @@ type Engine struct {
 	diagSet   bool
 	active    string
 	lastErr   map[string]string
+	recalled  map[string]RungStats // as remembered, before this session's decay
+	tried     map[string]bool      // transports with an outcome this session
 
 	// round 4 (adapt.go)
 	rates        map[string]*rateStats
@@ -190,6 +193,7 @@ type Engine struct {
 // (may be nil) is decayed so that old evidence counts less than new.
 func NewEngine(ladder []string, remembered *Model) *Engine {
 	m := &Model{Version: modelVersion, Rungs: map[string]*RungStats{}}
+	recalled := map[string]RungStats{}
 	if remembered != nil && remembered.Version == modelVersion {
 		for name, rs := range remembered.Rungs {
 			if rs == nil {
@@ -218,6 +222,7 @@ func NewEngine(ladder []string, remembered *Model) *Engine {
 				c.Lifetimes = c.Lifetimes[len(c.Lifetimes)-maxLifetimes:]
 			}
 			m.Rungs[name] = &c
+			recalled[name] = *rs
 		}
 	}
 	if remembered != nil && remembered.Version == modelVersion {
@@ -241,7 +246,7 @@ func NewEngine(ladder []string, remembered *Model) *Engine {
 	}
 	return &Engine{ladder: append([]string(nil), ladder...), model: m, live: map[string]*liveStats{},
 		works: map[string]bool{}, blocked: map[string]int{}, lastErr: map[string]string{}, degraded: map[string]bool{},
-		reach: map[string]int{}, reachFail: map[string]bool{},
+		reach: map[string]int{}, reachFail: map[string]bool{}, recalled: recalled, tried: map[string]bool{},
 		rates: map[string]*rateStats{}, capped: map[string]float64{}, long: map[string][]float64{}}
 }
 
@@ -272,6 +277,7 @@ func (e *Engine) Activated(rung string) {
 func (e *Engine) Established(rung string) {
 	rs := e.stats(rung)
 	rs.Success++
+	e.tried[rung] = true
 	e.works[rung] = true
 	e.blocked[rung] = 0
 }
@@ -304,6 +310,7 @@ func (e *Engine) CarrierReachable(rung string) {
 // CarrierUnreachable reports that a carrier connection could not be opened.
 func (e *Engine) CarrierUnreachable(rung, errText string) {
 	e.stats(rung).Failure += 0.5
+	e.tried[rung] = true
 	e.blocked[rung]++
 	e.works[rung] = false
 	e.CarrierError(rung, errText)
@@ -332,6 +339,7 @@ func (e *Engine) NeverConnected(rung string) {
 		e.reachFail[rung] = true
 	}
 	e.stats(rung).Failure++
+	e.tried[rung] = true
 	e.works[rung] = false
 	e.blocked[rung]++
 }
@@ -342,6 +350,7 @@ func (e *Engine) Died(rung string, lifetime time.Duration) {
 	e.shapeFailed()
 	rs := e.stats(rung)
 	rs.Failure++
+	e.tried[rung] = true
 	if e.reach[rung] > 0 && lifetime < 3*time.Second {
 		e.reachFail[rung] = true
 	}
@@ -361,6 +370,47 @@ func (e *Engine) Degraded(rung string) {
 	e.shapeFailed()
 	e.degraded[rung] = true
 	e.stats(rung).Throttled++
+}
+
+// losing reports heavy packet loss that is not just a run of bad luck. Fifteen
+// probes are enough to see half of them vanish, but on ordinary Wi-Fi that
+// loses one packet in ten they show "a quarter lost" every few minutes, so a
+// lower loss has to last for a longer window.
+func (e *Engine) losing(rung string) bool {
+	n, loss, _ := e.Quality(rung)
+	if n < minQualityObs || loss < 0.25 {
+		return false
+	}
+	if loss >= 0.5 {
+		return true
+	}
+	h := e.long[rung]
+	if len(h) < lossWindow {
+		return false
+	}
+	_, long := split(h[len(h)-lossWindow:])
+	return long >= 0.25
+}
+
+// lossWindow is about two minutes of probes.
+const lossWindow = 60
+
+// lossEverywhere: every other transport was already left for the same reason
+// or does not work here.
+func (e *Engine) lossEverywhere() bool {
+	left := 0
+	for _, r := range e.ladder {
+		if r == e.active {
+			continue
+		}
+		if !e.degraded[r] && !e.blockedNow(r) {
+			return false
+		}
+		if e.degraded[r] {
+			left++
+		}
+	}
+	return left > 0
 }
 
 func (e *Engine) degradedUDP() int {
@@ -452,10 +502,31 @@ func (e *Engine) Model() *Model {
 	for k, v := range e.model.Rungs {
 		c := *v
 		c.Lifetimes = append([]float64(nil), v.Lifetimes...)
+		if was, ok := e.recalled[k]; ok && !e.tried[k] {
+			// Not tried this time: that is no news about it. Fade it only a
+			// little, or a few short visits would forget what is blocked here.
+			c.Success, c.Failure = clampCount(was.Success)*untriedDecay, clampCount(was.Failure)*untriedDecay
+		}
 		out.Rungs[k] = &c
 	}
 	out.Shapes = append([]ShapeStats(nil), e.model.Shapes...)
 	return out
+}
+
+// Forgive returns to an earlier model and drops this session's failures: they
+// turned out to say nothing about the network (the server was away).
+func (e *Engine) Forgive(m *Model) {
+	if m == nil {
+		return
+	}
+	e.model = m
+	for _, r := range e.ladder {
+		if e.model.Rungs[r] == nil {
+			e.model.Rungs[r] = &RungStats{}
+		}
+	}
+	e.works, e.blocked, e.reachFail = map[string]bool{}, map[string]int{}, map[string]bool{}
+	e.recalled, e.tried = nil, map[string]bool{}
 }
 
 func (e *Engine) has(r string) bool {
@@ -827,7 +898,9 @@ func (e *Engine) Plan(a Assessment) Plan {
 			p.Actions = append(p.Actions, "UDP is throttled on this network: preferring TLS over TCP")
 		}
 		if e.active != "" && e.works[e.active] {
-			if n, loss, _ := e.Quality(e.active); n >= minQualityObs && loss >= 0.25 {
+			if e.losing(e.active) && e.lossEverywhere() {
+				p.Actions = append(p.Actions, "every transport loses packets here: the connection itself is poor, so staying put")
+			} else if e.losing(e.active) {
 				p.LeaveActive = true
 				p.Actions = append(p.Actions, "trying another transport to escape the throttling")
 			}

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -172,10 +173,17 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 		}
 	}()
 	owned := cleanup
+	followed := make(chan struct{})
+	serverRoutes := platform.NewWindowsServerRoutes(plan)
+	go func() {
+		defer close(followed)
+		m.followWindowsNetwork(ctx, serverRoutes, undo)
+	}()
 	cleanup = func() error {
 		cancel()
 		<-done
-		return owned()
+		<-followed
+		return errors.Join(serverRoutes.Restore(undo), owned())
 	}
 	dnsNote := "unchanged (profile has no DNS)"
 	if len(dns) > 0 {
@@ -184,6 +192,51 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 	m.log("INFO", "Full tunnel active on %s: Windows kill switch on (%s), IPv4 default via VPN, IPv6 blocked, %d transport exception(s) via %s, DNS %s",
 		iface, owner, len(endpoints), physical.Alias, dnsNote)
 	return cleanup, nil
+}
+
+// followWindowsNetwork moves the routes to the server when the device's
+// default route does: another Wi-Fi, or Wi-Fi to cable. Without it the server
+// would stay unreachable until the VPN is turned off and on.
+func (m *Manager) followWindowsNetwork(ctx context.Context, routes *platform.WindowsServerRoutes, run platform.WindowsRunner) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	var seen, refused platform.WindowsPhysicalPath
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		r, ok := parseDefaultRoute(ipHelperTable(procGetIpForwardTable))
+		if !ok {
+			continue // no network at the moment
+		}
+		next := platform.WindowsPhysicalPath{Alias: routes.Current().Alias, NextHop: r.gateway, Index: r.ifIndex}
+		if next.Index != routes.Current().Index {
+			ifi, err := net.InterfaceByIndex(int(r.ifIndex))
+			if err != nil {
+				continue
+			}
+			next.Alias = ifi.Name
+		}
+		if next == routes.Current() {
+			seen = next
+			continue
+		}
+		if next != seen {
+			seen = next // act once it has been the same twice
+			continue
+		}
+		if err := routes.Move(next, run); err != nil {
+			if refused != next {
+				refused = next
+				m.log("WARN", "Mobility: network changed but the route to the server could not follow yet: %v", err)
+			}
+			continue
+		}
+		refused = platform.WindowsPhysicalPath{}
+		m.log("INFO", "Mobility: network changed; the server is now reached via %s", next.Alias)
+	}
 }
 
 // wfpKillSwitchStage is the guard stage for Chimera's WFP filter session:
