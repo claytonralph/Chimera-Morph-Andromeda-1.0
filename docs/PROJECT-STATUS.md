@@ -1,12 +1,12 @@
-# Project status: 1.0.4
+# Project status: 1.0.5
 
 | Area | Status |
 | --- | --- |
 | Windows app | Released for AMD64 and ARM64. Installer, tunnel adapter, kill switch, recovery and a change of network tested on GitHub's Windows machines. Browsing through a live server not tested yet |
-| Linux app and server | Released for AMD64 and ARM64. Tested end to end in isolated networks, including blocked transports, moving between networks, crash recovery and a capture of all client packets for leaks |
+| Linux app and server | Released for AMD64 and ARM64. Tested end to end in isolated networks, including blocked transports, ports and server addresses, moving between networks, crash recovery and a capture of all client packets for leaks |
 | Server installation | Tested on AMD64 and ARM64: service, second device, restart, removal |
 | Race tests, static analysis, fuzzing | Passed on GitHub, with source tests on ARM64 as well |
-| Known vulnerabilities | None found reachable from the code by the scan for 1.0.4 |
+| Known vulnerabilities | None found reachable from the code by the scan for 1.0.5 |
 | Go module | [Published](https://pkg.go.dev/github.com/claytonralph/Chimera-Morph-Andromeda-1.0/sdk): 23 modules in one, without the VPN backend and QUIC transport |
 | Python package | [Published](https://pypi.org/project/chimera-morph/): controls the installed app |
 | Code signing | Not done |

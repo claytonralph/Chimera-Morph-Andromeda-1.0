@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tests the public Go module and the Python package on Linux and Windows, and
-# publishes the Python package to PyPI when a tag such as python-v1.0.4 is
+# publishes the Python package to PyPI when a tag such as python-v1.0.5 is
 # pushed. PyPI trusts this workflow directly (Trusted Publishing), so no
 # password or token is stored anywhere. The Go module needs no upload: Go
 # fetches it from the tag sdk/vX.Y.Z on the go-sdk branch.
@@ -102,7 +102,7 @@ jobs:
           done
           # The address is reserved for documentation: no server answers it.
           CHIMERA_ROOT="$RUNNER_TEMP/root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6= CHIMERA_EGRESS=eth0 \
-            bash "dist/chimera-server-$(tr -d '[:space:]' < VERSION)-linux-amd64/chimera-setup.sh" > /dev/null
+            bash "dist/chimera-server-$(tr -d '[:space:]' < VERSION)-linux-amd64/chimera-setup.sh" --extra-addresses 203.0.113.8 > /dev/null
           mkdir app
           cp dist/chimera-[0-9]*.zip dist/chimera-[0-9]*.tar.gz app/
           cp "$RUNNER_TEMP/root/etc/chimera/clients/client1.conf" app/throwaway-profile.conf

@@ -10,7 +10,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf -- "$scratch"' EXIT
 root="$scratch/root"; mkdir "$root"
 go build -o "$scratch/chimera-server" ./apps/chimera/cmd/chimera-server
-setup() { CHIMERA_ROOT="$root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6=2001:db8::7 CHIMERA_EGRESS=eth0 bash deploy/linux/chimera-setup.sh "$@"; }
+setup() { CHIMERA_RANDOM_PORT=20001 CHIMERA_ROOT="$root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6=2001:db8::7 CHIMERA_EGRESS=eth0 bash deploy/linux/chimera-setup.sh "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 mode() { stat -c %a "$1"; }
 # awg_lines FILE: the AmneziaWG settings in FILE's [Interface], in order.
@@ -37,7 +37,7 @@ setup --binary "$scratch/chimera-server" --split-tunnel > /dev/null
 c1="$root/etc/chimera/clients/client1.conf"
 grep -qx 'AllowedIPs = 10.203.71.1/32' "$c1" || fail "split tunnel AllowedIPs"
 grep -q '^DNS' "$c1" && fail "split tunnel must not set DNS"
-grep -qx 'EndpointPool = 203.0.113.7:4500,203.0.113.7:3478,\[2001:db8::7\]:51820,\[2001:db8::7\]:4500,\[2001:db8::7\]:3478' "$c1" || fail "split endpoint pool"
+grep -qx 'EndpointPool = 203.0.113.7:4500,203.0.113.7:3478,203.0.113.7:20001,\[2001:db8::7\]:51820,\[2001:db8::7\]:4500,\[2001:db8::7\]:3478,\[2001:db8::7\]:20001' "$c1" || fail "split endpoint pool"
 grep -q -- '--gateway' "$root/etc/systemd/system/chimera-server.service.d/10-chimera-setup.conf" && fail "split tunnel must not enable the gateway"
 "$scratch/chimera-server" --config "$c1" --check >/dev/null || fail "split client profile rejected"
 setup uninstall --purge >/dev/null
@@ -56,7 +56,7 @@ grep -q 'delete table inet chimera_ordinary_gateway' "$dropin" || fail "stale ga
 [[ $(mode "$root/etc/chimera") == 700 ]] || fail "config directory not private"
 [[ $(mode "$root/etc/systemd/system/chimera-server.service.d/10-chimera-setup.conf") == 644 ]] || fail "drop-in mode"
 grep -qx 'Endpoint = 203.0.113.7:51820' "$c1" || fail "primary endpoint"
-grep -qx 'EndpointPool = 203.0.113.7:4500,203.0.113.7:3478' "$c1" || fail "full tunnel endpoint pool (IPv4 spares only)"
+grep -qx 'EndpointPool = 203.0.113.7:4500,203.0.113.7:3478,203.0.113.7:20001' "$c1" || fail "full tunnel endpoint pool (IPv4 spares only)"
 # Autopilot: client transports and credentials, server listeners, firewall.
 grep -qx 'ChimeraAutopilot = on' "$c1" || fail "client Autopilot"
 grep -qx 'AutopilotQUIC = 203.0.113.7:8443' "$c1" || fail "client QUIC transport"
@@ -84,7 +84,7 @@ fi
 [[ $(grep -c '^AutopilotClientPins = [0-9a-f]\{64\}$' "$srv") == 1 ]] || fail "server client pin"
 awk '/^\[Peer\]/{exit} /^ChimeraAutopilot/{found=1} END{exit !found}' "$srv" || fail "Autopilot block outside [Interface]"
 [[ $(stat -c %a "$root/etc/chimera/autopilot") == 700 && $(stat -c %a "$root/etc/chimera/autopilot/ca.key") == 600 ]] || fail "Autopilot CA not private"
-grep -q 'udp dport { 51820, 4500, 3478, 8443, 443 } accept' "$root/etc/chimera/firewall.nft" || fail "Autopilot UDP ports"
+grep -q 'udp dport { 51820, 4500, 3478, 20001, 8443, 443 } accept' "$root/etc/chimera/firewall.nft" || fail "Autopilot UDP ports"
 grep -q 'tcp dport 443 accept' "$root/etc/chimera/firewall.nft" || fail "Autopilot TCP port"
 grep -q 'redirect to :51820' "$root/etc/chimera/firewall.nft" || fail "spare-port redirect"
 if command -v nft >/dev/null && nft -c -f "$root/etc/chimera/firewall.nft" 2>/dev/null; then echo "nft accepts the generated rules"; fi
@@ -199,5 +199,22 @@ grep -qx 'Endpoint = vpn.example.org:51820' "$c1" || fail "DNS endpoint"
 grep -q '^EndpointPool' "$c1" && fail "DNS endpoint must not get a pool"
 grep -q '^ChimeraAutopilot' "$c1" && fail "DNS endpoint must not get Autopilot"
 "$scratch/chimera-server" --config "$c1" --check >/dev/null || fail "DNS-name client profile rejected"
+setup uninstall --purge >/dev/null
+
+# Several server addresses: named at install, or added later.
+pool='EndpointPool = 203.0.113.7:4500,203.0.113.7:3478,203.0.113.7:20001,203.0.113.8:51820,203.0.113.8:4500,203.0.113.8:3478,203.0.113.8:20001'
+setup --binary "$scratch/chimera-server" --extra-addresses 203.0.113.8 > /dev/null
+grep -qx "$pool" "$c1" || fail "extra address at install"
+setup uninstall --purge >/dev/null
+setup --binary "$scratch/chimera-server" > /dev/null
+setup add-address 203.0.113.8 > /dev/null
+grep -qx "$pool" "$c1" || fail "add-address did not update the profile"
+[[ $(grep -c '^EndpointPool' "$c1") == 1 && $(mode "$c1") == 600 ]] || fail "profile damaged by add-address"
+setup add-address 203.0.113.8 >/dev/null 2>&1 && fail "the same address was added twice"
+setup add-address 203.0.113.7 >/dev/null 2>&1 && fail "the main address was added again"
+setup add-address 300.1.1.1 >/dev/null 2>&1 && fail "an invalid address was added"
+setup add-client phone > /dev/null
+grep -qx "$pool" "$root/etc/chimera/clients/phone.conf" || fail "a new device does not get the extra address"
+"$scratch/chimera-server" --config "$c1" --check >/dev/null || fail "profile with an extra address rejected"
 setup uninstall --purge >/dev/null
 echo "server setup script: all checks passed"

@@ -6,6 +6,8 @@
 #   sudo bash chimera-setup.sh                 install, start, print the first client profile
 #   sudo bash chimera-setup.sh add-client NAME add another device and print its profile
 #   sudo bash chimera-setup.sh show-client NAME print a saved client profile again
+#   sudo bash chimera-setup.sh add-address IP  tell the apps about another public IPv4
+#                                              address of this server, to hop to
 #   sudo bash chimera-setup.sh status          service, firewall and client summary
 #   sudo bash chimera-setup.sh enable-disguise [--domain NAME] [--site-dir DIR]
 #                                              turn the website disguise on for an
@@ -20,8 +22,8 @@
 #      --binary PATH, or builds it when run from a source checkout with Go),
 #   2. creates server and first-client keys and an ordinary direct server
 #      configuration with every Chimera engine on,
-#   3. opens UDP 51820 and two spare ports (4500, 3478 by default) that are
-#      redirected to 51820, so a network that blocks one port can fail over,
+#   3. opens UDP 51820 and three spare ports (4500, 3478 and one chosen at
+#      random for this server, by default) that are redirected to 51820, so a network that blocks one port can fail over,
 #      plus the Chimera Autopilot transports: QUIC on UDP 8443, HTTP/3 on
 #      UDP 443 and padded TLS on TCP 443,
 #   4. installs and starts the systemd service,
@@ -67,7 +69,12 @@
 # (/etc/chimera/obfuscation.conf); the tunnel MTU is 1380 instead of 1420.
 # --no-obfuscation leaves it off.
 #
+# A server with several public IPv4 addresses can offer them all: the app keeps
+# connections open to different ones and moves over when one is blocked. Name
+# them with --extra-addresses "IP IP" or later with add-address.
+#
 # Options (install): --port N  --spare-ports "4500 3478"  --endpoint HOST_OR_IP
+#   --extra-addresses "IP IP"
 #   --client NAME  --binary PATH  --no-firewall  --split-tunnel  --no-autopilot
 #   --domain NAME  --site-dir DIR  --no-disguise  --no-obfuscation
 #
@@ -94,7 +101,8 @@ SUBNET_PREFIX="10.203.71"           # matches the desktop app's direct setup
 TABLE="chimera_setup"
 
 PORT=51820
-SPARE_PORTS="4500 3478"
+SPARE_PORTS=""                       # default: see default_spare_ports
+EXTRA_ADDRESSES=""
 AUTOPILOT=1
 AP_QUIC_PORT=8443                   # UDP
 AP_HTTP3_PORT=443                   # UDP
@@ -131,6 +139,25 @@ site_name() {
   n="$(hostname -f 2>/dev/null || hostname 2>/dev/null || true)"
   n="${n,,}"
   if valid_host "$n"; then printf '%s' "$n"; else printf 'server-%04d' "$((RANDOM % 10000))"; fi
+}
+# One port differs on every server, so a list of Chimera's usual ports does not
+# block them all. It stays clear of the range most systems use for outgoing
+# connections (from 32768).
+default_spare_ports() {
+  local p
+  p="${CHIMERA_RANDOM_PORT:-$(rand_between 10000 32000)}"
+  while [[ "$p" == "$PORT" ]]; do p="$(rand_between 10000 32000)"; done
+  printf '4500 3478 %s' "$p"
+}
+valid_v4() {
+  local IFS=. o
+  [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+  for o in $1; do [[ "$o" == 0 || "$o" != 0* ]] && (( o <= 255 )) || return 1; done
+}
+check_extra_address() {
+  valid_v4 "$1" || die "$1 is not an IPv4 address"
+  [[ -n "$ROOT" || -n "${CHIMERA_ALLOW_PRIVATE_ADDRESS:-}" ]] || is_public_v4 "$1" || die "$1 is not a public address"
+  [[ "$1" != "$ENDPOINT" ]] || die "$1 is already this server's main address"
 }
 valid_port() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= 1 && $1 <= 65535 )); }
 
@@ -284,6 +311,10 @@ endpoint_pool() {
   [[ "$ENDPOINT" =~ ^[0-9.]+$ || "$ENDPOINT" == *:* ]] && primary_ip="$ENDPOINT"
   [[ -n "$primary_ip" ]] || return 0
   for p in $spares; do entries+=("$(host_port "$primary_ip" "$p")"); done
+  local a
+  for a in $EXTRA_ADDRESSES; do
+    for p in "$PORT" $spares; do entries+=("$(host_port "$a" "$p")"); done
+  done
   # The client's full tunnel carries IPv4 only and its kill switch blocks
   # IPv6, so IPv6 spares are offered to split-tunnel profiles only.
   if [[ -n "$PUBLIC_V6" && "$primary_ip" != "$PUBLIC_V6" ]] && (( ! FULL_TUNNEL )); then
@@ -575,10 +606,12 @@ check_tls_port() {
 # ---------------------------------------------------------------- commands
 cmd_install() {
   need_root "$@"
+  local spares_given=0 address
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --port) PORT="$2"; shift 2;;
-      --spare-ports) SPARE_PORTS="$2"; shift 2;;
+      --spare-ports) SPARE_PORTS="$2"; spares_given=1; shift 2;;
+      --extra-addresses) EXTRA_ADDRESSES="$2"; shift 2;;
       --endpoint) ENDPOINT="$2"; shift 2;;
       --client) CLIENT="$2"; shift 2;;
       --binary) BINARY="$2"; shift 2;;
@@ -595,8 +628,12 @@ cmd_install() {
   valid_name "$CLIENT" || die "client name: letters, digits, - and _ only"
   [[ -z "$DOMAIN" ]] || valid_host "$DOMAIN" || die "--domain must be a domain name"
   [[ "$SITE_DIR" == /* ]] || die "--site-dir must be an absolute path"
+  (( spares_given )) || SPARE_PORTS="$(default_spare_ports)"
   preflight
   detect_addresses
+  for address in $EXTRA_ADDRESSES; do check_extra_address "$address"; done
+  [[ -z "$EXTRA_ADDRESSES" || "$ENDPOINT" =~ ^[0-9.]+$ ]] || die "extra addresses need an IPv4 --endpoint"
+  (( $(wc -w <<<"$EXTRA_ADDRESSES") <= 2 )) || die "at most two extra addresses"
   if (( AUTOPILOT )) && ! autopilot_possible; then
     say "Autopilot needs a literal IPv4 endpoint; $ENDPOINT is not one, so it stays off."
     AUTOPILOT=0
@@ -648,8 +685,8 @@ cmd_install() {
   pool="$(endpoint_pool "$spares")"
   write_client_profile "$CLIENT" "$cpriv" "$SUBNET_PREFIX.2" "$spub" "$pool" "$cpsk" 1 "$aplines"
   (umask 077; : > "$SETUP_ENV")
-  printf 'ENDPOINT=%q\nPORT=%q\nSPARES=%q\nPUBLIC_V4=%q\nPUBLIC_V6=%q\nSERVER_PUBLIC_KEY=%q\nFIREWALL=%q\nFULL_TUNNEL=%q\nEGRESS=%q\nAUTOPILOT=%q\nSITE_DIR=%q\n' \
-    "$ENDPOINT" "$PORT" "$spares" "$PUBLIC_V4" "$PUBLIC_V6" "$spub" "$FIREWALL" "$FULL_TUNNEL" "$EGRESS" "$AUTOPILOT" "$SITE_DIR" > "$SETUP_ENV"
+  printf 'ENDPOINT=%q\nPORT=%q\nSPARES=%q\nPUBLIC_V4=%q\nPUBLIC_V6=%q\nSERVER_PUBLIC_KEY=%q\nFIREWALL=%q\nFULL_TUNNEL=%q\nEGRESS=%q\nAUTOPILOT=%q\nSITE_DIR=%q\nEXTRA_ADDRESSES=%q\n' \
+    "$ENDPOINT" "$PORT" "$spares" "$PUBLIC_V4" "$PUBLIC_V6" "$spub" "$FIREWALL" "$FULL_TUNNEL" "$EGRESS" "$AUTOPILOT" "$SITE_DIR" "$EXTRA_ADDRESSES" > "$SETUP_ENV"
   say "server key: $spub"
 
   if (( FIREWALL )); then
@@ -733,6 +770,37 @@ cmd_add_client() {
     fi
   fi
   print_client "$name"
+}
+
+# add-address: another public IPv4 address of this server. The service already
+# listens on every address; only the device profiles have to name it.
+cmd_add_address() {
+  need_root "$@"
+  [[ -f "$SERVER_CONF" && -f "$SETUP_ENV" ]] || die "Chimera is not installed by this script here"
+  # shellcheck disable=SC1090
+  source "$SETUP_ENV"
+  local ip="${1:-}" f pool
+  check_extra_address "$ip"
+  [[ "$ENDPOINT" =~ ^[0-9.]+$ ]] || die "extra addresses need an IPv4 endpoint"
+  [[ " $EXTRA_ADDRESSES " != *" $ip "* ]] || die "$ip was already added"
+  if [[ -z "$ROOT" ]] && [[ "$(ip -4 -o addr show 2>/dev/null)" != *" $ip/"* ]]; then
+    say "Note: $ip is not on this machine's own interfaces. That is normal at"
+    say "providers that translate addresses; otherwise add it to the server first."
+  fi
+  EXTRA_ADDRESSES="${EXTRA_ADDRESSES:+$EXTRA_ADDRESSES }$ip"
+  (( $(wc -w <<<"$EXTRA_ADDRESSES") <= 2 )) || die "at most two extra addresses"
+  FULL_TUNNEL="${FULL_TUNNEL:-0}"
+  pool="$(endpoint_pool "${SPARES:-}")"
+  for f in "$CLIENT_DIR"/*.conf; do
+    [[ -e "$f" ]] || continue
+    (umask 077; awk -v p="$pool" '/^EndpointPool = /{next} {print} /^Endpoint = /{print "EndpointPool = " p}' "$f" > "$f.next")
+    "$BIN" --config "$f.next" --check >/dev/null || { rm -f "$CLIENT_DIR"/*.conf.next; die "the updated profile $(basename "$f") failed its check"; }
+  done
+  for f in "$CLIENT_DIR"/*.conf.next; do [[ -e "$f" ]] && mv "$f" "${f%.next}"; done
+  sed -i '/^EXTRA_ADDRESSES=/d' "$SETUP_ENV"
+  printf 'EXTRA_ADDRESSES=%q\n' "$EXTRA_ADDRESSES" >> "$SETUP_ENV"
+  say "Added $ip. The server keeps running; nothing was restarted."
+  say "Import each device's updated profile into the app again: sudo bash $0 show-client NAME"
 }
 
 cmd_show_client() {
@@ -899,13 +967,14 @@ cmd_uninstall() {
 
 case "${1:-install}" in
   install) shift || true; cmd_install "$@";;
-  -h|--help|help) sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//';;
+  -h|--help|help) sed -n '3,32p' "$0" | sed 's/^# \{0,1\}//';;
   --*) cmd_install "$@";;
   add-client) shift; cmd_add_client "$@";;
+  add-address) shift; cmd_add_address "$@";;
   show-client) shift; cmd_show_client "$@";;
   status) shift; cmd_status "$@";;
   enable-disguise) shift; cmd_enable_disguise "$@";;
   enable-obfuscation) shift; cmd_enable_obfuscation "$@";;
   uninstall) shift; cmd_uninstall "$@";;
-  *) die "unknown command $1 (install, add-client, show-client, status, enable-disguise, enable-obfuscation, uninstall)";;
+  *) die "unknown command $1 (install, add-client, add-address, show-client, status, enable-disguise, enable-obfuscation, uninstall)";;
 esac

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -197,7 +198,7 @@ func TestAutopilotDoorCarriersEndToEnd(t *testing.T) {
 	}
 	defer cfiles.remove()
 	for _, rung := range []string{"quic", "http3", "tls"} {
-		rc, err := autopilotClientRungConfig(ccfg, rung, cfiles, uint16(freeUDPPort(t)))
+		rc, err := autopilotClientRungConfig(ccfg, rung, cfiles, uint16(freeUDPPort(t)), netip.Addr{})
 		if err != nil {
 			t.Fatalf("%s: %v", rung, err)
 		}

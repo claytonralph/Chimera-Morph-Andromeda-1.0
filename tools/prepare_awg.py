@@ -192,6 +192,17 @@ func (device *Device) ChimeraRecoverReceive(generation uint64) (uint64, bool, er
 }
 """
 patch(device, receive_device_lifecycle)
+# Chimera moves a session to another path as soon as one is ready. Upstream
+# repeats a handshake at most every five seconds, so a new path would wait.
+patch(send, lambda s: replace_once(s, "func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {", '''// ChimeraHandshakeNow sends a handshake at once, whenever the last one was.
+func (peer *Peer) ChimeraHandshakeNow() error {
+	peer.handshake.mutex.Lock()
+	peer.handshake.lastSentHandshake = time.Time{}
+	peer.handshake.mutex.Unlock()
+	return peer.SendHandshakeInitiation(false)
+}
+
+func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {'''))
 def receive_worker_lifecycle(s):
     s = replace_once(s, "\trecvName := recv.PrettyName()", "\tdevice.chimeraRoutineReceiveIncoming(maxBatchSize, recv, device.chimeraRXGeneration.Load())\n}\n\nfunc (device *Device) chimeraRoutineReceiveIncoming(maxBatchSize int, recv conn.ReceiveFunc, generation uint64) {\n\trecvName := recv.PrettyName()")
     s = replace_once(s, "if errors.Is(err, net.ErrClosed) {\n\t\t\t\treturn", "if errors.Is(err, net.ErrClosed) {\n\t\t\t\tdevice.chimeraReceiveStopped(generation, recvName, err)\n\t\t\t\treturn")

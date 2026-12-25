@@ -114,7 +114,7 @@ func TestAutopilotClientRungConfigs(t *testing.T) {
 		clear(data)
 	}
 	for _, rung := range []string{"quic", "http3", "tls"} {
-		rc, err := autopilotClientRungConfig(cfg, rung, files, 40000)
+		rc, err := autopilotClientRungConfig(cfg, rung, files, 40000, netip.Addr{})
 		if err != nil {
 			t.Fatalf("%s: %v", rung, err)
 		}

@@ -58,7 +58,7 @@ jobs:
           root="$(mktemp -d)"
           version="$(tr -d '[:space:]' < VERSION)"
           CHIMERA_ROOT="$root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6= CHIMERA_EGRESS=eth0 \
-            bash "dist/chimera-server-$version-linux-amd64/chimera-setup.sh" > /dev/null
+            bash "dist/chimera-server-$version-linux-amd64/chimera-setup.sh" --extra-addresses 203.0.113.8 > /dev/null
           mkdir upload
           cp dist/*.tar.gz dist/*.zip upload/
           cp "$root/etc/chimera/clients/client1.conf" upload/throwaway-profile.conf

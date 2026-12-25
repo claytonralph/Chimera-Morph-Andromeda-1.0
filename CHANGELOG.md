@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.5
+
+Ready tunnels, IP hopping and per-server ports. Measured with a real tunnel between isolated Linux networks, asking the server ten times a second while the path in use was cut:
+
+| What was blocked | Time without an answer |
+| --- | --- |
+| The server address in use | 2.4 to 3.4 s |
+| All UDP | 3.1 to 3.8 s |
+| All UDP and the address in use | usually 3 to 5 s, at most 6.3 s |
+
+- Keep two more tunnels connected beside the one in use, each differing in transport and server address. When the one in use goes silent, move the running session to one that is ready. `AutopilotTunnels = 1` in a profile's `[Interface]` turns this off, 2 keeps one ready.
+- IP hopping: a server with up to three public IPv4 addresses can offer them all, with `--extra-addresses` at install or `add-address` later. Every transport uses every address, the kill switch allows exactly those, and the address that worked is remembered for each network. Profiles have to be imported again after adding an address.
+- Port hopping: a new server gets one spare port of its own besides 4500 and 3478. One hop now changes the port and the address together.
+- Send a handshake as soon as a new path is open instead of waiting up to five seconds for the tunnel's next retry.
+- A network change is recognised together with a silent connection, so the network that was left is not blamed.
+- Works with 1.0.3 and 1.0.4 servers, and 1.0.3 and 1.0.4 apps work with a 1.0.5 server. A 1.0.3 app can take longer to leave a network that blocks all UDP, because it tries the extra port first.
+- Linux: "Restore internet" also removes the routing exceptions for the server's address.
+- The app shows how many backups are ready.
+- With ready tunnels, an idle connection used about 24 KB a minute in the test lab.
+
 ## 1.0.4
 
 Autopilot connects and recovers faster, and learns more from less. Measured with real tunnels between isolated Linux networks:

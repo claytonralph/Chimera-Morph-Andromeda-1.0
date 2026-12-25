@@ -148,6 +148,21 @@ func watchNetwork(serverKey string) networkWatch {
 
 func (w *networkWatch) keys() []string { return networkKeys(w.serverKey, w.gw, w.mac) }
 
+// elsewhere reports whether this is not the network in use.
+func (w *networkWatch) elsewhere(gw, mac string) bool {
+	return gw != "" && w.gw != "" && (gw != w.gw || mac != "" && w.mac != "" && mac != w.mac)
+}
+
+// moved reports, from one look, that the device is on another network.
+// Together with a connection that just went silent one look is enough.
+func (w *networkWatch) moved(gw, mac string) []string {
+	if !w.elsewhere(gw, mac) {
+		return nil
+	}
+	w.gw, w.mac, w.newGW, w.newMAC = gw, mac, "", ""
+	return w.keys()
+}
+
 // look takes the identity seen now and returns the memory keys of a network
 // the device has moved to, or nil. A move counts once it has been seen twice in
 // a row. Two networks often share a gateway address such as 192.168.1.1; they
@@ -160,7 +175,7 @@ func (w *networkWatch) look(gw, mac string) []string {
 		w.gw, w.mac = gw, mac
 		return w.keys()
 	}
-	if gw == w.gw && (mac == "" || w.mac == "" || mac == w.mac) {
+	if !w.elsewhere(gw, mac) {
 		if w.mac == "" {
 			w.mac = mac
 		}

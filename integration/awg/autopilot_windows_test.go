@@ -67,7 +67,7 @@ func TestWindowsAutopilotCredentialACL(t *testing.T) {
 		}
 	}
 	for _, rung := range []string{"quic", "http3", "tls"} {
-		rc, err := autopilotClientRungConfig(cfg, rung, files, 40000)
+		rc, err := autopilotClientRungConfig(cfg, rung, files, 40000, netip.Addr{})
 		if err != nil {
 			t.Fatal(err)
 		}

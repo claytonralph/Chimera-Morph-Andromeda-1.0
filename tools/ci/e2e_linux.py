@@ -34,6 +34,7 @@ PREFIX = f'ce{os.getpid() % 100000}'
 NS = {n: f'{PREFIX}-{n}' for n in ('cli', 'isp', 'srv', 'net')}
 SETUP = ['CHIMERA_PUBLIC_IPV4=' + SERVER, 'CHIMERA_PUBLIC_IPV6=', 'CHIMERA_EGRESS=eth0', 'SYSTEMCTL=true']
 # Networks the client can join: its address and the router's.
+SERVER2 = '198.51.100.11'  # the server's second address
 PLACES = {'home': (CLIENT, '192.168.50.1'), 'cafe': ('192.168.60.2', '192.168.60.1'), 'hotel': ('192.168.70.2', '192.168.70.1')}
 BLOB = 20 * 1024 * 1024
 
@@ -66,7 +67,7 @@ http.server.ThreadingHTTPServer(('52.0.0.80', 80), H).serve_forever()
 # VPN server. Protocol-bound packet sockets see received packets only.
 CAPTURE = r'''
 import ipaddress, select, signal, socket, struct, sys, time
-out = open(sys.argv[1], 'a', buffering=1); server = socket.inet_aton(sys.argv[2])
+out = open(sys.argv[1], 'a', buffering=1); servers = {socket.inet_aton(a) for a in sys.argv[2:]}
 socks = []
 for proto in (0x0800, 0x86dd):
     s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(proto))
@@ -83,7 +84,7 @@ while True:
     for s in select.select(socks, [], [])[0]:
         p = s.recv(128); total += 1
         if p[0] >> 4 == 4:
-            if p[16:20] != server: out.write('leak %.6f %s proto %d\n' % (time.time(), socket.inet_ntoa(p[16:20]), p[9]))
+            if p[16:20] not in servers: out.write('leak %.6f %s proto %d\n' % (time.time(), socket.inet_ntoa(p[16:20]), p[9]))
         else:
             dst = ipaddress.ip_address(p[24:40])
             if not (dst.is_link_local or dst.is_multicast): out.write('leak %.6f %s ipv6\n' % (time.time(), dst))
@@ -106,6 +107,8 @@ def log(msg):
 def check(name, ok, detail=''):
     results.append({'check': name, 'passed': bool(ok), 'detail': str(detail)[:400]})
     log(f'{"PASS" if ok else "FAIL"}: {name}{" (" + str(detail)[:400] + ")" if detail != "" else ""}')
+    if not ok and Lab.explains:
+        Lab.explains(name)
     return bool(ok)
 
 
@@ -126,12 +129,19 @@ def wait(fn, seconds, every=1.0):
 
 
 class Lab:
+    explains = None
+
     def __init__(self, server_pkg, app_pkg, evidence):
         self.work = Path(tempfile.mkdtemp(prefix='chimera-e2e-'))
         self.server_pkg, self.app_pkg, self.evidence = server_pkg, app_pkg, evidence
+        # A test starts without memories, wherever this machine keeps settings.
+        self.config = self.work / 'config'
+        self.config.mkdir()
+        os.environ['XDG_CONFIG_HOME'] = str(self.config)
         self.weblog = evidence / 'internet.log'
         self.leaklog = evidence / 'client-link.log'
         self.srv = self.app = None
+        Lab.explains = self.explain
 
     def spawn(self, name, cmd):
         out = open(self.evidence / f'{name}.log', 'ab')
@@ -151,6 +161,7 @@ class Lab:
             run('ip', '-n', NS[name], 'addr', 'add', addr + '/24', 'dev', 'eth0')
             run('ip', '-n', NS[name], 'link', 'set', 'eth0', 'up')
             run('ip', '-n', NS[name], 'route', 'add', 'default', 'via', gw, 'dev', 'eth0')
+        run('ip', '-n', NS['srv'], 'addr', 'add', SERVER2 + '/24', 'dev', 'eth0')
         # A client device, not a router: it must not send stray replies to an
         # address it no longer has back out again.
         run('ip', 'netns', 'exec', NS['cli'], 'sysctl', '-qw', 'net.ipv4.ip_forward=0')
@@ -173,7 +184,7 @@ class Lab:
                 raise RuntimeError(f'{name} namespace did not start')
             self.holder[name] = p.pid
         self.spawn('internet-service', ['ip', 'netns', 'exec', NS['net'], sys.executable, '-c', WEB_SERVICE, str(self.weblog)])
-        self.capture = self.spawn('capture', ['ip', 'netns', 'exec', NS['isp'], sys.executable, '-c', CAPTURE, str(self.leaklog), SERVER])
+        self.capture = self.spawn('capture', ['ip', 'netns', 'exec', NS['isp'], sys.executable, '-c', CAPTURE, str(self.leaklog), SERVER, SERVER2])
         if not wait(lambda: self.leaklog.exists() and 'ready' in self.leaklog.read_text(), 10, .1):
             raise RuntimeError('packet capture did not start')
         time.sleep(1)
@@ -226,7 +237,7 @@ class Lab:
         self.root = self.work / 'server-root'
         self.root.mkdir()
         env = {**os.environ, 'CHIMERA_ROOT': str(self.root), **dict(v.split('=', 1) for v in SETUP)}
-        run('bash', str(self.server_pkg / 'chimera-setup.sh'), env=env)
+        run('bash', str(self.server_pkg / 'chimera-setup.sh'), '--extra-addresses', SERVER2, env=env)
         self.profile = (self.root / 'etc/chimera/clients/client1.conf').read_text()
         run('ip', 'netns', 'exec', NS['srv'], 'nft', '-f', str(self.root / 'etc/chimera/firewall.nft'))
 
@@ -279,12 +290,46 @@ class Lab:
         ap = self.status().get('autopilot') or {}
         return ap.get('active', ''), bool(ap.get('healthy'))
 
+    def forget(self):
+        """Networks blocked for a test must not count as remembered later."""
+        (self.config / 'Chimera/autopilot-memory.json').unlink(missing_ok=True)
+
+    def ready(self):
+        return (self.status().get('autopilot') or {}).get('ready') or []
+
+    def ping(self):
+        """Starts asking the server ten times a second through the tunnel."""
+        path = self.work / 'ping.log'
+        path.unlink(missing_ok=True)
+        with open(path, 'wb') as out:
+            p = subprocess.Popen(self.inside('cli', 'ping', '-D', '-i', '0.1', '10.203.71.1'), stdout=out, stderr=subprocess.STDOUT)
+        procs.append(p)
+        return p, path
+
+    @staticmethod
+    def longest_gap(path, since):
+        """The longest time without an answer after `since`, in seconds."""
+        at = [float(m) for m in re.findall(r'^\[([\d.]+)\].*bytes from', path.read_text(), re.M)]
+        at = [since] + [t for t in at if t >= since] + [time.time()]
+        return max(b - a for a, b in zip(at, at[1:]))
+
     def connect(self):
         return self.api('/api/connect', {'config': self.profile, 'require_full_tunnel': True, 'require_netguard': True, 'require_dns_protection': True, 'require_continuous_pq': True})
 
     def tunnelled(self):
         r = self.fetch('/', timeout=4)
         return r is not None and r[0] == SERVER
+
+    def decisions(self):
+        """What Autopilot logged lately."""
+        return [str(l) for l in self.api('/api/logs', timeout=10)[1]['lines'] if 'Autopilot' in str(l)]
+
+    def explain(self, name):
+        """Prints what Autopilot decided lately, after a failed check."""
+        try:
+            print(f'---- Autopilot before "{name}"', *self.decisions()[-30:], sep='\n', flush=True)
+        except Exception as e:  # evidence only
+            log(f'no app log: {e}')
 
     def save_logs(self, name):
         try:
@@ -359,7 +404,8 @@ def scenario(lab):
     since = time.time()
 
     # Censor 1: plain VPN ports blocked.
-    lab.censor('iifname "client" udp dport { 51820, 4500, 3478 } drop')
+    ports = ', '.join(sorted(set(re.findall(r'[\d.]+:(\d+)', ' '.join(l for l in lab.profile.splitlines() if l.startswith('Endpoint'))))))
+    lab.censor(f'iifname "client" udp dport {{ {ports} }} drop')
     t = time.monotonic()
     ok = wait(lambda: (lambda a: a[0] in ('quic', 'http3', 'tls') and a[1])(lab.transport()) and lab.tunnelled(), 120)
     check('plain VPN blocked: moves to a disguised transport', ok, f'{lab.transport()[0]} after {time.monotonic() - t:.0f} s')
@@ -385,8 +431,56 @@ def scenario(lab):
     leaked = lab.leaks(since)
     check('no packet left the client outside the tunnel while blocked or recovering', not leaked, f'{len(leaked)} leaked {leaked[:3]}')
 
+    # Ready tunnels: cut the path in use and time the hop to another one.
+    lab.api('/api/disconnect', {})
+    lab.forget()
+    lab.censor()
+    since = time.time()
+    lab.connect()
+    lab.online('direct', 60)
+    check('two other tunnels are kept ready', wait(lambda: len(lab.ready()) == 2, 20, .5), lab.ready())
+    time.sleep(12)
+    pinger, path = lab.ping()
+    time.sleep(3)
+    udp = 'iifname "client" meta l4proto udp drop'
+    for name, blocks, settle in (
+            ('the first server address is blocked', [f'ip daddr {SERVER} drop'], 25),
+            ('the other server address is blocked instead', [f'ip daddr {SERVER2} drop'], 25),
+            ('all UDP is blocked', [udp], 30),
+            ('all UDP and the first address are blocked', [udp, f'ip daddr {SERVER} drop'], 30),
+            ('all UDP and the other address are blocked', [udp, f'ip daddr {SERVER2} drop'], 30)):
+        cut = time.time()
+        lab.censor(*blocks)
+        time.sleep(settle)
+        gap = lab.longest_gap(path, cut)
+        limit = 8 if len(blocks) > 1 else 6  # two blocks at once can take every ready tunnel: a new one is opened
+        check(f'{name}: working again within {limit} s', gap <= limit, f'{gap:.1f} s, now on {lab.transport()[0]}, ready {lab.ready()}')
+    lab.save_logs('app-log-hops')
+    pinger.kill()
+    lab.api('/api/disconnect', {})
+    lab.forget()
+    lab.censor()
+    lab.connect()
+    lab.online('direct', 60)
+    time.sleep(20)
+    pinger, path = lab.ping()
+    time.sleep(2)
+    # Weak Wi-Fi: one packet in ten is lost each way.
+    cut = time.time()
+    lab.censor('numgen random mod 10 == 0 drop')
+    time.sleep(90)
+    gap = lab.longest_gap(path, cut)
+    # Trying another transport because the line got worse is fine; taking a
+    # working path for dead is not.
+    alarms = [l for l in lab.decisions() if 'went silent' in l and l[:8] >= time.strftime('%H:%M:%S', time.localtime(cut))]
+    check('10% packet loss: a working path is never taken for dead', not alarms and gap <= 2, f'{len(alarms)} false alarms in 90 s, longest gap {gap:.1f} s')
+    pinger.kill()
+    leaked = lab.leaks(since)
+    check('no packet left the client outside the tunnel while hopping', not leaked, f'{len(leaked)} leaked {leaked[:3]}')
+
     # Moving between networks, connected all the time and with OFF/ON.
     lab.api('/api/disconnect', {})
+    lab.forget()
     lab.censor(*(f'iifname "client" ip saddr {PLACES[p][0]} meta l4proto udp drop' for p in ('cafe', 'hotel')))
     since = time.time()
     lab.connect()
@@ -408,6 +502,7 @@ def scenario(lab):
             ok, took, how = lab.online(transport, 60)
             if not ok or took > 25:
                 slow.append(f'{n} {place}: {how}')
+                lab.explain(slow[-1])
     check('eight more round trips between the two networks', not slow, slow)
     leaked = lab.leaks(since)
     check('no packet left the client outside the tunnel while moving', not leaked, f'{len(leaked)} leaked {leaked[:3]}')
@@ -486,7 +581,7 @@ def scenario(lab):
     left = [n for n, now, was in (('resolver', run(*lab.inside('cli', 'cat', '/etc/resolv.conf')).stdout, resolver),
                                   ('routing rules', run(*lab.inside('cli', 'ip', 'rule')).stdout, rules),
                                   ('firewall', run(*lab.inside('cli', 'nft', 'list', 'ruleset')).stdout, '')) if now != was]
-    check('nothing is left behind on the client', not left, left)
+    check('nothing is left behind on the client', not left, f'{left} {run(*lab.inside("cli", "ip", "rule")).stdout.split(chr(10))}' if left else '')
     check('server stops cleanly at the end', lab.stop(lab.srv) == 0, lab.srv.returncode)
 
 

@@ -36,7 +36,8 @@ The script:
    configuration, with every Chimera engine on, plus a private certificate
    authority for Autopilot (`/etc/chimera/autopilot`, root only) that gives
    the server and each device its own certificate,
-4. opens UDP 51820 plus two spare ports, 4500 and 3478, which are
+4. opens UDP 51820 plus three spare ports, 4500, 3478 and one chosen at random
+   for this server, which are
    redirected to 51820 (a spare port that another service already uses is
    skipped), and the Chimera Autopilot transports: QUIC on UDP 8443, HTTP/3
    on UDP 443 and padded TLS on TCP 443, all three disguised as an ordinary
@@ -74,7 +75,7 @@ AutopilotTLS = 203.0.113.7:443
 [Peer]
 PublicKey = …
 Endpoint = 203.0.113.7:51820
-EndpointPool = 203.0.113.7:4500,203.0.113.7:3478
+EndpointPool = 203.0.113.7:4500,203.0.113.7:3478,203.0.113.7:20001
 AllowedIPs = 0.0.0.0/0
 PersistentKeepalive = 25
 ----- end of profile -----
@@ -132,7 +133,7 @@ server's IPv4 route fails, the app switches to a spare endpoint by itself.
 It keeps the switch only after an authenticated handshake confirms it.
 
 If your provider has its own firewall (AWS security groups, a cloud
-firewall, etc.), allow the same ports there: UDP 51820, 4500, 3478, 8443
+firewall, etc.), allow the same ports there: UDP 51820, 4500, 3478, the random spare port that the setup prints, 8443
 and 443, and TCP 443. The script cannot change those.
 
 ## More devices
@@ -152,12 +153,30 @@ reconnect within seconds) and prints the new profile. Profiles are kept in
 sudo bash chimera-setup.sh show-client laptop
 ```
 
+
+## Several addresses (IP hopping)
+
+If a network blocks the server's address, no port or transport on it helps.
+Many providers rent out a second IPv4 address for the same server. Once it is set
+up there, tell Chimera about it:
+
+```bash
+sudo bash chimera-setup.sh add-address 203.0.113.8
+sudo bash chimera-setup.sh show-client client1
+```
+
+Import each device's updated profile again. The app then keeps tunnels ready on
+both addresses and moves over by itself. An address from another range than the
+first is better: blocks often cover a whole range. Allow the same ports for the
+new address in the provider's firewall.
+
 ## Options
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--port N` | 51820 | main UDP port |
-| `--spare-ports "A B"` | `"4500 3478"` | spare UDP ports redirected to the main port (use `""` for none) |
+| `--spare-ports "A B"` | `"4500 3478"` and a random one | spare UDP ports redirected to the main port (use `""` for none) |
+| `--extra-addresses "IP IP"` | none | up to two more public IPv4 addresses of this server |
 | `--endpoint HOST` | detected | address the devices connect to: an IP, or a DNS name (a DNS name gets no spare-endpoint list; point the name at a new address instead) |
 | `--client NAME` | client1 | name of the first device |
 | `--binary PATH` | package or source build | use a specific chimera-server binary |

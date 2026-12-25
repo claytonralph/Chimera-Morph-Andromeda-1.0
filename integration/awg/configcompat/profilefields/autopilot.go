@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	core "chimera.dev/configengine/profile"
@@ -58,6 +59,12 @@ func setAutopilot(a *AutopilotProfile, key, value string) error {
 		a.SiteKey = value
 	case "autopilotsitedir":
 		a.SiteDir = value
+	case "autopilottunnels":
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > 3 {
+			return errors.New("AutopilotTunnels must be 1, 2 or 3")
+		}
+		a.Tunnels = n
 	}
 	return nil
 }

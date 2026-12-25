@@ -334,7 +334,7 @@ func ParseFields(input string, localDefaults bool) (Config, error) {
 					return out, fmt.Errorf("line %d: ChimeraHopInterval must be 0..3600 seconds", lineNo+1)
 				}
 				out.Interface.MobilityIntervalSeconds = uint32(n)
-			case "chimeraautopilot", "autopilotservername", "autopilotca", "autopilotcert", "autopilotkey", "autopilotclientpins", "autopilotquic", "autopilothttp3", "autopilottls", "autopilotsite", "autopilotsitekey", "autopilotsitedir":
+			case "chimeraautopilot", "autopilotservername", "autopilotca", "autopilotcert", "autopilotkey", "autopilotclientpins", "autopilotquic", "autopilothttp3", "autopilottls", "autopilotsite", "autopilotsitekey", "autopilotsitedir", "autopilottunnels":
 				if err := setAutopilot(&out.Interface.Autopilot, key, value); err != nil {
 					return out, fmt.Errorf("line %d: %w", lineNo+1, err)
 				}

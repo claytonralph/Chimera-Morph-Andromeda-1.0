@@ -147,10 +147,15 @@ func fullTunnelTargets(cfg Config) []transportTarget {
 	}
 	// Autopilot may move to any of its transports while the kill switch is
 	// on, so each of them is an allowed outer destination from the start.
-	if a := cfg.Interface.Autopilot; a.Enabled && len(a.ClientPins) == 0 {
-		addTarget(a.QUIC, "udp", true)
-		addTarget(a.HTTP3, "udp", true)
-		addTarget(a.TLS, "tcp", true)
+	if a := cfg.Interface.Autopilot; a.Enabled && len(a.ClientPins) == 0 && len(cfg.Peers) != 0 {
+		for _, t := range []struct{ remote, protocol string }{{a.QUIC, "udp"}, {a.HTTP3, "udp"}, {a.TLS, "tcp"}} {
+			addTarget(t.remote, t.protocol, true)
+			for _, addr := range pathAddrs(append([]string{cfg.Peers[0].Endpoint}, cfg.Peers[0].EndpointPool...)) {
+				if other := atAddr(t.remote, addr); t.remote != "" && other != t.remote {
+					addTarget(other, t.protocol, true)
+				}
+			}
+		}
 	}
 	return out
 }

@@ -38,6 +38,14 @@ func TestNetworkWatch(t *testing.T) {
 			t.Errorf("%s: %d moves, want %d", c.name, moves, c.moves)
 		}
 	}
+	w := start()
+	if w.moved("wlan0/192.168.1.1", "") != nil || w.moved("", "") != nil || w.moved("wlan0/10.0.0.1", "") == nil || w.look("wlan0/10.0.0.1", "") != nil {
+		t.Error("a move seen with a dead connection is not recognised once")
+	}
+	w = start()
+	if w.elsewhere("wlan0/192.168.1.1", "") || w.elsewhere("", "") || !w.elsewhere("wlan0/10.0.0.1", "") || !w.elsewhere("wlan0/192.168.1.1", "bb:bb:bb:bb:bb:bb") {
+		t.Error("a backup that connected over the next network counts for this one")
+	}
 	a, b := start(), start()
 	b.gw = "wlan0/10.0.0.1"
 	if slices.Equal(a.keys(), b.keys()) || len(a.keys()) != 2 {

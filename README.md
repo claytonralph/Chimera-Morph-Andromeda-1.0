@@ -16,13 +16,13 @@ Chimera combines an independent policy engine with an external AmneziaWG backend
 
 ## Download
 
-**Current version: 1.0.4** (pre-release). All files and checksums are on the [release page](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/tag/v1.0.4).
+**Current version: 1.0.5** (pre-release). All files and checksums are on the [release page](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/tag/v1.0.5).
 
 | | Intel/AMD (AMD64) | ARM64 |
 | --- | --- | --- |
-| Windows app | [zip](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.4/chimera-1.0.4-windows-amd64.zip) | [zip](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.4/chimera-1.0.4-windows-arm64.zip) |
-| Linux app | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.4/chimera-1.0.4-linux-amd64.tar.gz) | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.4/chimera-1.0.4-linux-arm64.tar.gz) |
-| Linux server | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.4/chimera-server-1.0.4-linux-amd64.tar.gz) | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.4/chimera-server-1.0.4-linux-arm64.tar.gz) |
+| Windows app | [zip](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.5/chimera-1.0.5-windows-amd64.zip) | [zip](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.5/chimera-1.0.5-windows-arm64.zip) |
+| Linux app | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.5/chimera-1.0.5-linux-amd64.tar.gz) | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.5/chimera-1.0.5-linux-arm64.tar.gz) |
+| Linux server | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.5/chimera-server-1.0.5-linux-amd64.tar.gz) | [tar.gz](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.0.5/chimera-server-1.0.5-linux-arm64.tar.gz) |
 
 Do not use 1.0.0 or 1.0.1: their Windows app cannot connect. In 1.0.2, if the Windows app crashes, traffic continues without the VPN. In 1.0.3, the Windows app may need OFF and ON after joining another network.
 
@@ -54,7 +54,7 @@ pip install chimera-morph
 ## What is in this repository?
 
 - **Full source** for the Windows and Linux desktop client, Linux server, independent core, platform components and backend integration.
-- **Autopilot and Morph:** connection monitoring, adaptive transport selection and traffic-shaping modules.
+- **Autopilot and Morph:** two backup tunnels kept ready, port and IP hopping, connection monitoring, adaptive transport selection and traffic-shaping modules.
 - **Transport layer:** direct UDP, QUIC/HTTP3 and TCP/TLS paths through the current backend integration.
 - **Security components:** hybrid ML-KEM-768 and X25519 key-renewal logic, private configuration storage, network protection and recovery.
 - **Developer tooling:** pinned dependency preparation, CI, packaging, regression tests, SDK assembly and offline developer-kit assembly.
@@ -75,11 +75,11 @@ The core owns application and connection policy. Carriers, operating-system adap
 
 ## Status
 
-Chimera is experimental. Version 1.0.4 passed all 18 jobs of its CI, package build and [qualification](docs/RELEASE-QUALIFICATION.md) on GitHub's machines, for AMD64 and ARM64.
+Chimera is experimental. Version 1.0.5 passed all 18 jobs of its CI, package build and [qualification](docs/RELEASE-QUALIFICATION.md) on GitHub's machines, for AMD64 and ARM64.
 
 | Tested | Not tested yet |
 | --- | --- |
-| Linux app through a Linux server: full tunnel, DNS, switching transport when blocked, moving between networks, no leaked packets | Browsing from a Windows device through a live server |
+| Linux app through a Linux server: full tunnel, DNS, hopping between ready tunnels, ports and server addresses, moving between networks, no leaked packets | Browsing from a Windows device through a live server |
 | Windows installer, tunnel adapter and kill switch, also after a crash or a change of network | Real mobile or censored networks |
 | Server installation, restart and removal | Long-running stability |
 | Race tests, fuzzing and a scan for known vulnerabilities | Independent security review |

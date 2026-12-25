@@ -57,7 +57,10 @@ func RecoverHost(logf func(string, string, ...any)) error {
 		for sc.Scan() {
 			line := sc.Text()
 			pref, rest, ok := strings.Cut(line, ":")
-			if !ok || !strings.Contains(rest, "lookup "+table) {
+			// Chimera's own rules: all traffic into its table, and the
+			// exceptions for each server address.
+			transport := strings.TrimSpace(pref) == strconv.Itoa(ng.DefaultTransportPriority) && strings.Contains(rest, " to ")
+			if !ok || !transport && !strings.Contains(rest, "lookup "+table) {
 				continue
 			}
 			if _, err := recoverIP(fam, "rule", "del", "pref", strings.TrimSpace(pref)); err != nil {
