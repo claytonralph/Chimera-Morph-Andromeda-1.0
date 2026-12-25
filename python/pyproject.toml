@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chimera-morph"
+version = "1.0.3"
+description = "Control the Chimera VPN app from Python: on, off, status and logs"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Dr. Ralph Clayton" }]
+keywords = ["vpn", "chimera", "wireguard", "networking"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: System :: Networking",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0"
+Changelog = "https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/blob/main/CHANGELOG.md"
+Issues = "https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/issues"
+
+[project.scripts]
+chimera-morph = "chimera_morph.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chimera_morph"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "README.md", "LICENSE"]

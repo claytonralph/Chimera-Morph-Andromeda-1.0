@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Tests the public Go module and the Python package on Linux and Windows, and
+# publishes the Python package to PyPI when a tag such as python-v1.0.3 is
+# pushed. PyPI trusts this workflow directly (Trusted Publishing), so no
+# password or token is stored anywhere. The Go module needs no upload: Go
+# fetches it from the tag sdk/vX.Y.Z on the go-sdk branch.
+name: Modules
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['modules/**']
+    tags: ['python-v*']
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOPROXY: https://proxy.golang.org
+  GOSUMDB: sum.golang.org
+
+jobs:
+  go-module:
+    name: Go module (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          check-latest: false
+          cache: false
+      - name: Collect the module and test it outside the workspace
+        run: |
+          python=python3; [ "$RUNNER_OS" = Windows ] && python=python
+          $python -B tools/build_go_module.py "$RUNNER_TEMP/sdk"
+          cd "$RUNNER_TEMP/sdk"
+          go vet ./...
+          go test ./...
+
+  python-package:
+    name: Build the Python package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check that the versions agree
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' python/pyproject.toml)"
+          grep -qx "__version__ = \"$version\"" python/src/chimera_morph/__init__.py
+          case "$GITHUB_REF" in refs/tags/*) [ "$GITHUB_REF_NAME" = "python-v$version" ] ;; esac
+      - name: Build and check
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pip install -q build==1.3.0 twine==6.2.0 mypy==1.18.2
+          mypy --strict python/src
+          python -m build -o dist python
+          twine check --strict dist/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: python-package
+          path: dist
+          retention-days: 5
+
+  released-app:
+    name: Fetch the released app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download, verify and make a throwaway profile
+        run: |
+          # The address is reserved for documentation: no server answers it.
+          gh release download v1.0.3 --repo "$GITHUB_REPOSITORY" --dir assets --pattern 'chimera-*-windows-*.zip' --pattern 'chimera-*-linux-*.tar.gz' --pattern SHA256SUMS
+          (cd assets && sha256sum --check --ignore-missing SHA256SUMS)
+          mkdir server root
+          tar -xzf assets/chimera-server-1.0.3-linux-amd64.tar.gz -C server --strip-components=1
+          CHIMERA_ROOT="$PWD/root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6= CHIMERA_EGRESS=eth0 bash server/chimera-setup.sh > /dev/null
+          cp root/etc/chimera/clients/client1.conf assets/throwaway-profile.conf
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: released-app
+          path: assets
+          retention-days: 1
+
+  python-test:
+    name: Python ${{ matrix.python }} (${{ matrix.os }})
+    needs: [python-package, released-app]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, arch: amd64, python: '3.9'}
+          - {os: ubuntu-latest, arch: amd64, python: '3.14'}
+          - {os: ubuntu-24.04-arm, arch: arm64, python: '3.13'}
+          - {os: windows-latest, arch: amd64, python: '3.9'}
+          - {os: windows-latest, arch: amd64, python: '3.14'}
+          - {os: windows-11-arm, arch: arm64, python: '3.13'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-package
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: released-app
+          path: released
+      - name: Install the package
+        shell: bash
+        run: python -m pip install --no-index --find-links dist chimera-morph
+      - name: Control the released app (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir app
+          tar -xzf released/chimera-1.0.3-linux-${{ matrix.arch }}.tar.gz -C app --strip-components=1
+          sudo CHIMERA_APP="$PWD/app/chimera" "$(command -v python)" -m unittest discover -s python/tests -v
+      - name: Control the released app, with the kill switch on (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Expand-Archive released/chimera-1.0.3-windows-${{ matrix.arch }}.zip -DestinationPath unpacked
+          & (Join-Path (Get-ChildItem unpacked -Directory).FullName 'Install-Chimera.ps1')
+          $env:CHIMERA_APP = Join-Path $env:ProgramFiles 'Chimera\chimera.exe'
+          $env:CHIMERA_PROFILE = (Resolve-Path released/throwaway-profile.conf).Path
+          # unittest reports on the error stream, which PowerShell would treat as a failure.
+          cmd /c "python -m unittest discover -s python/tests -v 2>&1"
+          exit $LASTEXITCODE
+
+  publish:
+    name: Publish to PyPI
+    if: startsWith(github.ref, 'refs/tags/python-v')
+    needs: [go-module, python-package, python-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/chimera-morph/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-package
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

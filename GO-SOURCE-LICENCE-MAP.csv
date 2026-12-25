@@ -629,6 +629,8 @@ platform/resourceprobe/probe_other_test.go,Apache-2.0,Apache-2.0,c6728cf6aa30917
 platform/resourceprobe/probe_windows.go,Apache-2.0,Apache-2.0,54072d85d37d0f998424eddb06094c73ba6472f83edee2ddbd406745d921fc88
 platform/resourceprobe/probe_windows_test.go,Apache-2.0,Apache-2.0,89a1f9716c69fc4f8dfd2fc9bfb3748d24a1109c0808237405236b983818ee36
 tools/core_import_boundary.go,Apache-2.0,Apache-2.0,02a5720c7c327781dffdab5f124635c73724aab24a19d450ad3e5af8f7a5f360
+tools/go_module/doc.go,Apache-2.0,Apache-2.0,a78cc0e8f0ba2afa32e55417d4549555da20fe96c063eebfa6e3cce29e89a1d0
+tools/go_module/example_test.go,Apache-2.0,Apache-2.0,a9c558ead3bd48cf91ed67b60366e70aecd7f90899f64ea8274a3dd006f2fd72
 transport/door/cert.go,new (round 15),Apache-2.0,7c90455875bd28c0cc1d04b62c049756dd1b8c2ee6ed78d578bb47f6ff0e2ed2
 transport/door/door_test.go,new (round 15),Apache-2.0,2665d2a947bb8c144f52d22e5b8a51a6325b1bbdbf3015d8e0b20d9701dc5131
 transport/door/proof.go,new (round 15),Apache-2.0,528f898dac2458f0153e075d5e62f4855214e64554d0ff97a5423fcd95f08a5d
