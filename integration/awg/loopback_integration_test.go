@@ -451,6 +451,9 @@ func (b *recordingBind) checkObfuscated(t *testing.T, junk, initSize int) {
 		if d.header >= 1 && d.header <= 4 {
 			t.Fatalf("datagram %d (%d bytes) starts with plain WireGuard type %d", i, d.size, d.header)
 		}
+		if i < junk {
+			continue // random size: by chance it can be any of those below
+		}
 		if d.size == 148 && first < 0 {
 			t.Fatalf("datagram %d has the plain initiation size", i)
 		}
