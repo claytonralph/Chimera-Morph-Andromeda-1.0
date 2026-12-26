@@ -153,3 +153,28 @@ func TestDefaultIPv4GatewayEgress(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayKeepsForwardingThatOthersUse(t *testing.T) {
+	forward, table := "0", true
+	release, err := acquireGatewayNetwork(fixtureGatewayPolicy, gatewayNetworkOps{
+		readForward:  func() ([]byte, error) { return []byte(forward + "\n"), nil },
+		writeForward: func(v []byte) error { forward = strings.TrimSpace(string(v)); return nil },
+		create:       func() error { return nil },
+		remove:       func() error { table = false; return nil },
+		snapshot:     func() (string, error) { return fixtureGatewayListing, nil },
+		absent:       func() (bool, error) { return !table, nil },
+		shared:       func() bool { return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := release(); err != nil || forward != "1" || table {
+		t.Fatalf("forwarding %s, table left %v, error %v", forward, table, err)
+	}
+	if !forwardingShared([]string{"lo", "eth0", "chimera0", "docker0"}, "chimera0") || !forwardingShared([]string{"wg0"}, "chimera0") {
+		t.Error("another user of forwarding is not seen")
+	}
+	if forwardingShared([]string{"lo", "eth0", "ens3", "tun0"}, "tun0") {
+		t.Error("the server's own interfaces count as another user")
+	}
+}

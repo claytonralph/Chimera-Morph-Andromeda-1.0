@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: Apache-2.0
+# The installed Windows app with a real Chimera server: browsing through the
+# tunnel, and moving to a ready tunnel while the one in use is blocked. The
+# server runs in WSL on the same disposable machine (see wsl-server.sh).
+param(
+    [Parameter(Mandatory)][string]$Package,
+    [Parameter(Mandatory)][string]$ServerPackage,
+    [Parameter(Mandatory)][string]$Evidence,
+    [string]$Distribution = 'Ubuntu-24.04'
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$env:WSL_UTF8 = '1'
+New-Item -ItemType Directory -Force -Path $Evidence | Out-Null
+$script:Results = @()
+$App = Join-Path $env:ProgramFiles 'Chimera\chimera.exe'
+$Web = '52.0.0.80'
+
+function Check([string]$Name, [bool]$Passed, $Detail = '') {
+    $script:Results += [pscustomobject]@{ check = $Name; passed = $Passed; detail = "$Detail" }
+    $State = if ($Passed) { 'PASS' } else { 'FAIL' }
+    Write-Host "$(Get-Date -Format HH:mm:ss) ${State}: $Name $(if ("$Detail") { "($Detail)" })"
+}
+function ConvertTo-WslPath([string]$Path) {
+    $Full = (Resolve-Path $Path).Path
+    '/mnt/{0}{1}' -f $Full.Substring(0, 1).ToLowerInvariant(), $Full.Substring(2).Replace('\', '/')
+}
+$Script = ConvertTo-WslPath (Join-Path $PSScriptRoot 'wsl-server.sh')
+function Invoke-Server([string[]]$Arguments) {
+    $ErrorActionPreference = 'Continue'
+    $Text = & wsl.exe -d $Distribution -u root -- bash $Script @Arguments 2>&1 | ForEach-Object { "$_" } | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "server: $($Arguments[0]) failed: $Text" }
+    $Text.Trim()
+}
+# What the website says: the address it sees, so the server's when it works.
+function Get-Page([int]$Milliseconds = 1000) {
+    $Request = [Net.HttpWebRequest]::Create("http://$Web/")
+    $Request.Timeout = $Milliseconds; $Request.ReadWriteTimeout = $Milliseconds; $Request.Proxy = $null; $Request.KeepAlive = $false
+    try {
+        $Response = $Request.GetResponse()
+        try { (New-Object IO.StreamReader($Response.GetResponseStream())).ReadToEnd().Trim() } finally { $Response.Dispose() }
+    } catch { '' }
+}
+function Wait-Page([int]$Seconds) {
+    $Watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($Watch.Elapsed.TotalSeconds -lt $Seconds) {
+        if ((Get-Page) -eq '52.0.0.1') { return [math]::Round($Watch.Elapsed.TotalSeconds, 1) }
+        Start-Sleep -Milliseconds 100
+    }
+    return -1
+}
+# The longest time without a page during the next $Seconds.
+function Measure-Gap([int]$Seconds) {
+    $Watch = [Diagnostics.Stopwatch]::StartNew(); $Last = 0.0; $Longest = 0.0
+    while ($Watch.Elapsed.TotalSeconds -lt $Seconds) {
+        if ((Get-Page 700) -eq '52.0.0.1') {
+            $Now = $Watch.Elapsed.TotalSeconds
+            $Longest = [math]::Max($Longest, $Now - $Last); $Last = $Now
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    [math]::Round([math]::Max($Longest, $Watch.Elapsed.TotalSeconds - $Last), 1)
+}
+function Invoke-App([string]$Path, $Body = $null) {
+    $Request = @{ Uri = $script:Session.Origin + $Path; Headers = @{ Authorization = "Bearer $($script:Session.Token)"; Origin = $script:Session.Origin }; TimeoutSec = 120; UseBasicParsing = $true }
+    if ($null -ne $Body) { $Request.Method = 'POST'; $Request.ContentType = 'application/json'; $Request.Body = ($Body | ConvertTo-Json -Compress) }
+    (Invoke-WebRequest @Request).Content | ConvertFrom-Json
+}
+function Wait-Status([scriptblock]$Wanted, [int]$Seconds) {
+    $End = (Get-Date).AddSeconds($Seconds)
+    do {
+        $Status = Invoke-App '/api/status'
+        if (& $Wanted $Status) { return $true }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $End)
+    return $false
+}
+# What Autopilot decided lately.
+function Show-Decisions([string]$Name) {
+    $Lines = @((Invoke-App '/api/logs').lines)
+    $Lines | Add-Content (Join-Path $Evidence 'app-log.txt')
+    Write-Host "---- Autopilot before: $Name"
+    $Lines | Where-Object { $_ -match 'Autopilot|ERROR|WARN|internet' } | Select-Object -Last 45 | ForEach-Object { Write-Host "     $_" }
+}
+# The kill switch also cuts this machine off from GitHub, which gives up on it
+# after a few minutes. So the tunnel is only on for short sessions.
+function Connect-App { $null = Invoke-App '/api/connect' @{ config = $Config }; $null = Wait-Page 40 }
+function Disconnect-App { $null = Invoke-App '/api/disconnect' @{}; Start-Sleep 12 }
+function Show-Ready { "on $($Now = (Invoke-App '/api/status').autopilot; $Now.active), ready: $($Now.ready -join ', ')" }
+
+$script:Session = $null; $Server = $null; $Failure = ''
+try {
+    $Profile1 = Join-Path $Evidence 'throwaway.conf'
+    New-Item -ItemType File -Force $Profile1 | Out-Null
+    Write-Host (Invoke-Server @('prepare', (ConvertTo-WslPath $ServerPackage), (ConvertTo-WslPath $Profile1)))
+    $Config = [string](Get-Content -Raw $Profile1)
+    Remove-Item $Profile1
+    $Server = Start-Process wsl.exe -ArgumentList '-d', $Distribution, '-u', 'root', '--', 'bash', $Script, 'serve' -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $Evidence 'server.txt') -RedirectStandardError (Join-Path $Evidence 'server-errors.txt')
+    $Address = ((& wsl.exe -d $Distribution -u root -- ip -4 -o addr show eth0) -match 'inet ' | ForEach-Object { [regex]::Match($_, 'inet ([\d.]+)/').Groups[1].Value } | Where-Object { $_ -notlike '198.51.100.*' } | Select-Object -First 1)
+    $Interface = (Find-NetRoute -RemoteIPAddress $Address | Where-Object NextHop | Select-Object -First 1).InterfaceIndex
+    New-NetRoute -DestinationPrefix '198.51.100.0/24' -InterfaceIndex $Interface -NextHop $Address -PolicyStore ActiveStore | Out-Null
+    Start-Sleep 5
+    Check 'the server runs in WSL' (-not $Server.HasExited) "at $Address"
+    Check 'baseline: its website is out of reach without the VPN' ((Get-Page) -ne '52.0.0.1')
+
+    if (-not (Test-Path $App)) { & (Join-Path $Package 'Install-Chimera.ps1') }
+    $Out = Join-Path $env:TEMP "live-$([guid]::NewGuid().ToString('N')).txt"
+    $Process = Start-Process -FilePath $App -ArgumentList '--no-browser' -PassThru -WindowStyle Hidden -RedirectStandardOutput $Out -RedirectStandardError (Join-Path $Evidence 'app-errors.txt')
+    for ($i = 0; $i -lt 60 -and -not $script:Session; $i++) {
+        Start-Sleep -Milliseconds 500
+        if ("$(Get-Content -Raw $Out -ErrorAction SilentlyContinue)" -match '(http://[\d.]+:\d+)/?#(\S+)') { $script:Session = @{ Process = $Process; Origin = $Matches[1]; Token = $Matches[2] } }
+    }
+    $Status = Invoke-App '/api/connect' @{ config = $Config }
+    Check 'ON starts a full tunnel with the kill switch' ($Status.full_tunnel -and $Status.kill_switch)
+    $Took = Wait-Page 40
+    Check 'browsing works through the server' ($Took -ge 0) "$Took s after ON"
+    Check 'names are looked up through the server' ([bool](Resolve-DnsName -Name 'test-chimera.example.com' -Type A -DnsOnly -ErrorAction SilentlyContinue | Where-Object IPAddress -eq $Web))
+    Check 'the app confirms the internet behind the server' (Wait-Status { param($s) $s.internet -eq 'ok' } 30)
+    Check 'post-quantum keys are renewed' (Wait-Status { param($s) $s.pq_renewals -ge 1 } 90)
+    $Watch = [Diagnostics.Stopwatch]::StartNew()
+    $Client = New-Object Net.WebClient; $Client.Proxy = $null
+    $Bytes = $Client.DownloadData("http://$Web/blob/20971520").Length
+    Check '20 MiB download is complete' ($Bytes -eq 20971520) "$([math]::Round($Bytes * 8 / 1e6 / $Watch.Elapsed.TotalSeconds)) Mbit/s"
+
+    # The tunnel in use goes away; a ready one has to take over.
+    $Ports = @([regex]::Matches($Config, '198\.51\.100\.10:(\d+)') | ForEach-Object { $_.Groups[1].Value }) | Select-Object -Unique | Where-Object { $_ -notin '443', '8443' }
+    $Cuts = @(
+        @{ Fresh = $true; Name = 'main port blocked'; Block = @('block', 'ports', '51820') },
+        @{ Name = 'all other direct ports blocked instead'; Block = @('block', 'ports', (($Ports | Where-Object { $_ -ne '51820' }) -join ' ')) },
+        @{ Fresh = $true; Name = 'first server address blocked'; Block = @('block', 'address', '198.51.100.10') },
+        @{ Name = 'second server address blocked instead'; Block = @('block', 'address', '198.51.100.11') },
+        @{ Fresh = $true; Name = 'all UDP blocked'; Block = @('block', 'udp') }
+    )
+    Show-Decisions 'the first session'
+    foreach ($Cut in $Cuts) {
+        if ($Cut.Fresh) { Disconnect-App; $null = Invoke-Server @('unblock'); Connect-App }
+        $Ready = Wait-Status { param($s) $s.autopilot.healthy -and @($s.autopilot.ready).Count -ge 2 } 45
+        $Before = Show-Ready
+        $null = Invoke-Server $Cut.Block
+        $Gap = Measure-Gap 14
+        $Good = $Ready -and $Gap -le 8 -and (Wait-Page 5) -ge 0
+        Check "$($Cut.Name): browsing goes on within 8 s" $Good "longest gap $Gap s; before $Before; now $(Show-Ready)"
+        if (-not $Good) { Show-Decisions $Cut.Name }
+    }
+    $null = Invoke-Server @('unblock')
+    Disconnect-App
+    Connect-App
+    Check 'after all blocks: browsing works' ((Wait-Page 20) -ge 0)
+
+    # The server stops passing traffic on, as with a firewall in the way.
+    $null = Invoke-Server @('block', 'internet')
+    $End = (Get-Date).AddSeconds(100); $Said = ''
+    while ((Get-Date) -lt $End -and $Said -ne 'blocked') { $null = Get-Page; $Said = (Invoke-App '/api/status').internet; Start-Sleep 1 }
+    Check 'the app says that the server passes nothing on' ($Said -eq 'blocked') $Said
+    $null = Invoke-Server @('unblock')
+    Check 'the app notices when it works again' (Wait-Status { param($s) $s.internet -eq 'ok' } 45)
+
+    $Status = Invoke-App '/api/disconnect' @{}
+    Check 'OFF ends the tunnel' (-not $Status.connected -and (Get-Page) -ne '52.0.0.1')
+    Check 'OFF leaves no route to the server behind' (@(Get-NetRoute -PolicyStore ActiveStore | Where-Object DestinationPrefix -In '198.51.100.10/32', '198.51.100.11/32').Count -eq 0)
+}
+catch { $Failure = "$_ $($_.ScriptStackTrace)"; Check 'scenario completed' $false $Failure }
+finally {
+    if ($script:Session) {
+        try { if (@($script:Results | Where-Object { -not $_.passed }).Count) { Show-Decisions 'the end' } } catch { Write-Host "log not saved: $_" }
+        Stop-Process -Id $script:Session.Process.Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep 2
+    }
+    $ErrorActionPreference = 'Continue'
+    # Never leave the machine blocked: later steps upload the evidence.
+    if (Test-Path $App) { Write-Host "final recover: $((& $App recover 2>&1 | Out-String).Trim())" }
+    if ($Server -and -not $Server.HasExited) { Stop-Process -Id $Server.Id -Force }
+    & wsl.exe --shutdown
+    @{ os = [Environment]::OSVersion.VersionString; results = $script:Results } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Evidence 'results.json')
+}
+$Failed = @($script:Results | Where-Object { -not $_.passed })
+if ($Failed.Count) {
+    foreach ($Name in 'server.txt', 'server-errors.txt', 'app-errors.txt') {
+        $File = Join-Path $Evidence $Name
+        if (Test-Path $File) { Write-Host "---- $Name (end)"; Get-Content $File | Where-Object { $_ -notmatch 'DEBUG|UAPI|keepalive|handshake (initiation|response)' } | Select-Object -Last 30 | ForEach-Object { Write-Host $_ } }
+    }
+}
+Write-Host "$($script:Results.Count - $Failed.Count) of $($script:Results.Count) checks passed"
+if ($Failed.Count) { exit 1 }
+exit 0

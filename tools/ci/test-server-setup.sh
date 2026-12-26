@@ -217,4 +217,29 @@ setup add-client phone > /dev/null
 grep -qx "$pool" "$root/etc/chimera/clients/phone.conf" || fail "a new device does not get the extra address"
 "$scratch/chimera-server" --config "$c1" --check >/dev/null || fail "profile with an extra address rejected"
 setup uninstall --purge >/dev/null
+
+# Updating keeps every key and profile, and brings what an install from
+# before 1.0.6 does not have yet.
+setup --binary "$scratch/chimera-server" > /dev/null
+conf="$root/etc/chimera"
+keys="$(cat "$conf/server.conf" "$c1" "$conf/autopilot/ca.key" "$conf/obfuscation.conf" | sha256sum)"
+sed -i -E '/^(AP_|UFW_|FIREWALL)/d' "$conf/setup.env"; echo 'FIREWALL=1' >> "$conf/setup.env"
+rm "$conf/firewall.sh"
+sed -i '/firewall.sh/d' "$dropin"
+setup update --binary "$scratch/chimera-server" > "$scratch/update.log" || fail "update"
+grep -q 'Devices keep their profiles' "$scratch/update.log" || fail "update does not say that profiles stay"
+[[ "$(cat "$conf/server.conf" "$c1" "$conf/autopilot/ca.key" "$conf/obfuscation.conf" | sha256sum)" == "$keys" ]] || fail "update changed a key or profile"
+grep -q 'firewall.sh up' "$dropin" || fail "update did not renew the service settings"
+bash -n "$conf/firewall.sh" || fail "firewall exceptions are not a valid script"
+grep -qx 'PORTS=(udp 51820 udp 8443 udp 443 tcp 443)' "$conf/firewall.sh" || fail "ports of the firewall exceptions"
+grep -qx 'AP_TLS_PORT=443' "$conf/setup.env" || fail "update did not record the ports"
+[[ $(mode "$conf/setup.env") == 600 ]] || fail "setup.env not private"
+printf '#!/bin/sh\nexit 1\n' > "$scratch/broken"; chmod +x "$scratch/broken"
+setup update --binary "$scratch/broken" >/dev/null 2>&1 && fail "update to a broken version accepted"
+grep -q Chimera <<<"$("$root/usr/local/sbin/chimera-server" version)" || fail "a refused update replaced the server"
+setup check bogus >/dev/null 2>&1 && fail "unknown check option accepted"
+setup uninstall --purge >/dev/null
+[[ -z "$(find "$root" -type f)" ]] || fail "purge left files after an update"
+setup update >/dev/null 2>&1 && fail "update without an install accepted"
+setup check --fix >/dev/null 2>&1 && fail "check --fix without an install accepted"
 echo "server setup script: all checks passed"

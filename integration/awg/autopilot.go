@@ -1193,17 +1193,23 @@ func (m *Manager) startAutopilotServer(cfg Config) error {
 	}
 	var started []*managedCarrier
 	var names []string
+	var failed []error
 	for _, sc := range configs {
 		carrier, err := startServerCarrier(sc, m.log)
 		if err != nil {
-			for _, s := range started {
-				_ = s.close()
-			}
-			files.remove()
-			return fmt.Errorf("%s listener %s: %w", sc.Interface.Carrier.Mode, sc.Interface.Carrier.Listen, err)
+			// One port that another program has must not cost the server its
+			// other transports.
+			err = fmt.Errorf("%s listener %s: %w", sc.Interface.Carrier.Mode, sc.Interface.Carrier.Listen, err)
+			m.log("ERROR", "Chimera Autopilot works without one transport: %v", err)
+			failed = append(failed, err)
+			continue
 		}
 		started = append(started, carrier)
 		names = append(names, sc.Interface.Carrier.Mode+" "+sc.Interface.Carrier.Listen)
+	}
+	if len(started) == 0 {
+		files.remove()
+		return errors.Join(failed...)
 	}
 	m.autopilotServers, m.autopilotServerFiles = started, files
 	m.log("INFO", "Chimera Autopilot carriers listening: %s", strings.Join(names, ", "))

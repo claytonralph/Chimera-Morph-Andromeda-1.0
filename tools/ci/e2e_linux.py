@@ -55,6 +55,10 @@ def dns():
         ans = b'\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x05\x00\x04' + socket.inet_aton('52.0.0.80') if qtype == 1 else b''
         s.sendto(q[:2] + b'\x81\x80\x00\x01' + struct.pack('>H', bool(ans)) + b'\0\0\0\0' + q[12:end] + ans, a)
 threading.Thread(target=dns, daemon=True).start()
+def resolver():  # the public address the app uses to tell whether the internet is there
+    s = socket.create_server(('1.1.1.1', 443))
+    while True: s.accept()[0].close()
+threading.Thread(target=resolver, daemon=True).start()
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = bytes(int(self.path[6:])) if self.path.startswith('/blob/') else self.client_address[0].encode()
@@ -162,6 +166,8 @@ class Lab:
             run('ip', '-n', NS[name], 'link', 'set', 'eth0', 'up')
             run('ip', '-n', NS[name], 'route', 'add', 'default', 'via', gw, 'dev', 'eth0')
         run('ip', '-n', NS['srv'], 'addr', 'add', SERVER2 + '/24', 'dev', 'eth0')
+        run('ip', '-n', NS['net'], 'addr', 'add', '1.1.1.1/32', 'dev', 'lo')
+        run('ip', '-n', NS['isp'], 'route', 'add', '1.1.1.1/32', 'via', WEB)
         # A client device, not a router: it must not send stray replies to an
         # address it no longer has back out again.
         run('ip', 'netns', 'exec', NS['cli'], 'sysctl', '-qw', 'net.ipv4.ip_forward=0')
@@ -240,6 +246,7 @@ class Lab:
         run('bash', str(self.server_pkg / 'chimera-setup.sh'), '--extra-addresses', SERVER2, env=env)
         self.profile = (self.root / 'etc/chimera/clients/client1.conf').read_text()
         run('ip', 'netns', 'exec', NS['srv'], 'nft', '-f', str(self.root / 'etc/chimera/firewall.nft'))
+        run('ip', 'netns', 'exec', NS['srv'], 'bash', str(self.root / 'etc/chimera/firewall.sh'), 'up')
 
     def start_server(self):
         self.srv = self.spawn('server', self.inside('srv', str(self.root / 'usr/local/sbin/chimera-server'), '--config', str(self.root / 'etc/chimera/server.conf'), '--interface', 'chimera0', '--gateway', 'eth0', '--endurance-probe'))

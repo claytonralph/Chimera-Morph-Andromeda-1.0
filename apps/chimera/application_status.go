@@ -99,6 +99,7 @@ func describeApplicationStatus(s contracts.Status, closing, diagnosticsWired boo
 		if s.FullTunnel {
 			s.DNSNote = "Full-tunnel configuration exists; current protection and DNS evidence unavailable."
 		}
+		s.Internet = ""
 		s.ContinuousPQ = ""
 		s.PQRenewedAt = ""
 		s.PQRenewals = 0

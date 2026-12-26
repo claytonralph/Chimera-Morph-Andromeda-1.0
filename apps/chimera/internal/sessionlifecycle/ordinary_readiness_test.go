@@ -20,3 +20,31 @@ func TestTerminalRecoveryNeverAdmitted(t *testing.T) {
 		t.Fatal("recoverable state rejected")
 	}
 }
+
+// Autopilot may already have left direct UDP when startup is confirmed: on a
+// network it remembers, it starts on another transport.
+func TestStartupIsConfirmedOnTheTransportAutopilotChose(t *testing.T) {
+	for _, carrier := range []contracts.CarrierStatus{
+		{Mode: "direct", Running: true},
+		{Mode: "quic", Running: true},
+		{Mode: "tls", Running: true, Connecting: true},
+		{Mode: "http3", StoppedUnexpectedly: true},
+	} {
+		s := contracts.Status{Active: true, Carrier: carrier, FullTunnel: true, KillSwitch: true, ConnectionState: "awaiting_handshake"}
+		if carrier.StoppedUnexpectedly {
+			s.ConnectionState = "carrier_stopped"
+		}
+		without := ConfirmOrdinaryStartup(s, true)
+		if (without == nil) != (carrier.Mode == "direct") {
+			t.Errorf("%s without Autopilot: %v", carrier.Mode, without)
+		}
+		s.Autopilot = &contracts.AutopilotStatus{Active: carrier.Mode}
+		if err := ConfirmOrdinaryStartup(s, true); err != nil {
+			t.Errorf("%s: %v", carrier.Mode, err)
+		}
+		s.KillSwitch = false
+		if ConfirmOrdinaryStartup(s, true) == nil {
+			t.Errorf("%s: a full tunnel without its kill switch was confirmed", carrier.Mode)
+		}
+	}
+}

@@ -19,19 +19,41 @@ import (
 
 func TestWindowsAutopilotProbe(t *testing.T) {
 	p := &autopilotProbe{target: netip.MustParseAddr("127.0.0.1")}
-	p.send()
-	if p.handle == 0 {
-		t.Fatal("ICMP service unavailable")
+	const sent = 4
+	for range sent {
+		p.send()
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for p.inFlight.Load() && time.Now().Before(deadline) {
+	deadline := time.Now().Add(5 * time.Second)
+	var got []autopilotProbeResult
+	for len(got) < sent && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
+		got = append(got, p.results()...)
 	}
-	if p.inFlight.Load() {
-		t.Fatal("echo did not finish")
+	if len(got) != sent {
+		t.Fatalf("%d of %d echoes finished", len(got), sent)
+	}
+	for _, r := range got {
+		if r.lost {
+			t.Fatal("ICMP service unavailable")
+		}
 	}
 	p.close()
 	p.send() // after close: no-op, no crash
+	if p.inFlight.Load() != 0 {
+		t.Fatal("an echo was sent after close")
+	}
+}
+
+// An echo without an answer must not keep the next ones from being sent.
+func TestWindowsLostProbeDoesNotBlockTheNext(t *testing.T) {
+	p := &autopilotProbe{target: netip.MustParseAddr("192.0.2.1")} // documentation address: nobody answers
+	defer p.close()
+	for range autopilotProbesInFlight + 5 {
+		p.send()
+	}
+	if n := p.inFlight.Load(); n < 2 || n > autopilotProbesInFlight {
+		t.Fatalf("%d echoes under way", n)
+	}
 }
 
 func TestWindowsNetworkIdentity(t *testing.T) {

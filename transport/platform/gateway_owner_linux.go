@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"strings"
@@ -26,6 +27,8 @@ type gatewayNetworkOps struct {
 	create, remove func() error
 	snapshot       func() (string, error)
 	absent         func() (bool, error)
+	// shared reports that something else here forwards traffic too.
+	shared func() bool
 }
 
 // acquireGatewayNetwork is the existing server owner's narrow network
@@ -67,7 +70,8 @@ func acquireGatewayNetwork(policy string, ops gatewayNetworkOps) (func() error, 
 			result = errors.Join(ErrGatewayCleanupIncomplete, e, errors.New("owned gateway table readback changed"))
 			return result
 		}
-		if forwardingAttempted && original == "0" {
+		// Docker or another VPN that started later relies on forwarding being on.
+		if forwardingAttempted && original == "0" && (ops.shared == nil || !ops.shared()) {
 			if e := ops.writeForward(previous); e != nil {
 				result = errors.Join(ErrGatewayCleanupIncomplete, e)
 				return result
@@ -188,7 +192,34 @@ func AcquireOrdinaryIPv4Gateway(tunnel, egress string, peers []netip.Addr, servi
 			}
 			return gatewayTableAbsent(out)
 		},
+		shared: func() bool {
+			interfaces, err := net.Interfaces()
+			if err != nil {
+				return true
+			}
+			names := make([]string, 0, len(interfaces))
+			for _, i := range interfaces {
+				names = append(names, i.Name)
+			}
+			return forwardingShared(names, tunnel)
+		},
 	})
+}
+
+// forwardingShared reports whether one of the interfaces belongs to software
+// that forwards traffic: containers, virtual machines or another VPN.
+func forwardingShared(interfaces []string, tunnel string) bool {
+	for _, name := range interfaces {
+		if name == tunnel {
+			continue
+		}
+		for _, prefix := range []string{"docker", "br-", "veth", "podman", "cni", "flannel", "cali", "lxc", "lxd", "incus", "virbr", "wg", "awg", "amn", "tun", "tap", "ppp", "ipsec"} {
+			if strings.HasPrefix(name, prefix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func gatewayTableAbsent(out string) (bool, error) {

@@ -542,3 +542,13 @@ test('the block notice never shows for a running session or an unknown status',a
     task=f.run('refresh()');f.next('/api/status').reject(Error('fixture'));await task;
     assert.equal(f.get('blocked').hidden,true);assert.equal(f.get('restore').disabled,true);
 });
+
+test('a tunnel without internet is said in plain words',async()=>{
+    const f=fixture();
+    const show=async extra=>{const r=f.run('refresh()');await finish(f,f.next('/api/status'),{...status('authenticated',true),...extra});await r;return [f.get('state').textContent,f.get('problemnote').textContent,f.get('problemnote').hidden];};
+    let [state,note,hidden]=await show({internet:'blocked'});
+    assert.equal(state,'Connected, but no internet');assert.match(note,/does not pass your traffic on.*chimera-setup\.sh check/);assert.equal(hidden,false);
+    [state,note]=await show({internet:'no_dns'});assert.equal(state,'Connected, but no internet');assert.match(note,/website names/);
+    [state,note,hidden]=await show({internet:'ok'});assert.equal(state,'Authenticated tunnel');assert.equal(note,'');assert.equal(hidden,true);
+    [state,note]=await show({connected:false,connection_state:'no_handshake'});assert.match(note,/server does not answer/);
+});

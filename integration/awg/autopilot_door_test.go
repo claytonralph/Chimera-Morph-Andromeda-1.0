@@ -216,3 +216,32 @@ func TestAutopilotDoorCarriersEndToEnd(t *testing.T) {
 		_ = m.close()
 	}
 }
+
+// Another program on one of the ports costs the server that transport only.
+func TestAutopilotServerKeepsItsOtherTransports(t *testing.T) {
+	tries, wait := busyPortTries, busyPortWait
+	busyPortTries, busyPortWait = 2, time.Millisecond
+	defer func() { busyPortTries, busyPortWait = tries, wait }()
+	taken, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	cfg, err := ParseConfig(newDoorProfiles(t).server(t, fmt.Sprintf("127.0.0.1:%d", freeUDPPort(t)), fmt.Sprintf("127.0.0.1:%d", freeUDPPort(t)), taken.Addr().String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(func(string, string) {})
+	if err := m.startAutopilotServer(cfg); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		for _, c := range m.autopilotServers {
+			_ = c.close()
+		}
+		m.autopilotServerFiles.remove()
+	}()
+	if len(m.autopilotServers) != 2 {
+		t.Fatalf("%d of 2 transports left", len(m.autopilotServers))
+	}
+}

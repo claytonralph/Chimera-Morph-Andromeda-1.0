@@ -27,11 +27,21 @@ func FailedStartupState(state string) bool {
 }
 
 func ConfirmOrdinaryStartup(state contracts.Status, allowPQ bool) error {
-	return ordinarypolicy.ConfirmStartup(ordinarypolicy.Startup{
+	startup := ordinarypolicy.Startup{
 		Active: state.Active, CarrierRunning: state.Carrier.Running, CarrierStopped: state.Carrier.StoppedUnexpectedly,
 		Direct: state.Carrier.Mode == "direct", FullTunnel: state.FullTunnel, KillSwitch: state.KillSwitch,
 		ContinuousPQ: state.ContinuousPQ != "", Failed: FailedStartupState(state.ConnectionState),
-	}, allowPQ)
+	}
+	if state.Autopilot != nil {
+		// Autopilot starts on the transport it remembers for this network and
+		// replaces one that does not work. By the time this is asked it may
+		// already have left direct UDP, or be between two carriers.
+		startup.Direct, startup.CarrierRunning, startup.CarrierStopped = true, true, false
+		if state.ConnectionState == "carrier_stopped" {
+			startup.Failed = false
+		}
+	}
+	return ordinarypolicy.ConfirmStartup(startup, allowPQ)
 }
 
 // DisconnectOwner preserves the existing backend owner and refuses contradictory cleanup readback.
