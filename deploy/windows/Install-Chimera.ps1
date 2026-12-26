@@ -65,7 +65,18 @@ if (-not [Environment]::Is64BitOperatingSystem -or $NativeArch.ToLowerInvariant(
     throw "Native $PackageArch Windows PowerShell and matching package required."
 }
 $Target = Join-Path $env:ProgramFiles "Chimera"
-if (Test-Path -LiteralPath $Target) { throw "Existing Chimera installation. Refusing to overwrite it." }
+$Updating = Test-Path -LiteralPath $Target
+if ($Updating) {
+    # An update replaces the program files only. Servers and settings are kept
+    # in the user's own profile and are not touched.
+    $Existing = Get-Item -LiteralPath $Target -Force
+    if (-not $Existing.PSIsContainer -or ($Existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        -not (Test-Path -LiteralPath (Join-Path $Target 'chimera.exe') -PathType Leaf)) {
+        throw "$Target exists but is not a Chimera installation. Move it away, then run this again."
+    }
+    $Running = @(Get-Process -Name chimera -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $Target 'chimera.exe') })
+    if ($Running.Count) { throw "Chimera is running. Open it, press OFF, choose Settings > Quit Chimera, then run this again." }
+}
 
 $WintunUrl = "https://www.wintun.net/builds/wintun-0.14.1.zip"
 $WintunSha256 = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
@@ -91,7 +102,14 @@ try {
     foreach ($Name in $Executables) { Copy-Item -Force (Join-Path $Source $Name) (Join-Path $Target $Name) }
     Copy-Item -Force $Dll.FullName (Join-Path $Target "wintun.dll")
     Copy-Item -Force $License.FullName (Join-Path $Target "WINTUN-PREBUILT-LICENSE.txt")
+    $Notices = Join-Path $Target "notices"
+    if (Test-Path -LiteralPath $Notices) { Remove-Item -LiteralPath $Notices -Recurse -Force }
     Copy-Item -Recurse (Join-Path $Source "notices") $Target
+    foreach ($Name in $ProtectionScripts) {
+        # A script the new version does not bring would take the place of its
+        # own kill switch.
+        if ($PackagedProtection -notcontains $Name) { Remove-Item -LiteralPath (Join-Path $Target $Name) -Force -ErrorAction SilentlyContinue }
+    }
     foreach ($Name in $PackagedProtection) { Copy-Item -Force (Join-Path $Source $Name) (Join-Path $Target $Name) }
 
     $ShortcutPath = Join-Path ([Environment]::GetFolderPath("Desktop")) "Chimera VPN.lnk"
@@ -101,7 +119,7 @@ try {
     $Shortcut.WorkingDirectory = $Target
     $Shortcut.Description = "Chimera VPN client"
     $Shortcut.Save()
-    Write-Host "Chimera installed to $Target"
+    Write-Host $(if ($Updating) { "Chimera updated in $Target. Your servers and settings are kept." } else { "Chimera installed to $Target" })
     if ($PackagedProtection -contains "Set-ChimeraLockdown.ps1") {
         Write-Host "Protected full tunnel available: 0.0.0.0/0 profiles install the Windows kill switch on connect."
     } else {

@@ -44,7 +44,7 @@ receive = dest / "device" / "receive.go"
 peer = dest / "device" / "peer.go"
 timers = dest / "device" / "timers.go"
 patch(device, lambda s: replace_once(s, "type Device struct {",
-    "type Device struct {\n\tchimeraPadding atomic.Pointer[ChimeraPaddingSelector]\n\tchimeraBeforeSend atomic.Pointer[ChimeraBeforeSend]\n\tchimeraReceive atomic.Pointer[ChimeraReceive]\n\tchimeraEndpoint atomic.Pointer[ChimeraEndpointObserver]\n\tchimeraRetry atomic.Pointer[ChimeraRetryPolicy]\n\tchimeraHandshake atomic.Pointer[ChimeraHandshakeObserver]") + """
+    "type Device struct {\n\tchimeraPadding atomic.Pointer[ChimeraPaddingSelector]\n\tchimeraBeforeSend atomic.Pointer[ChimeraBeforeSend]\n\tchimeraReceive atomic.Pointer[ChimeraReceive]\n\tchimeraEndpoint atomic.Pointer[ChimeraEndpointObserver]\n\tchimeraRetry atomic.Pointer[ChimeraRetryPolicy]\n\tchimeraHandshake atomic.Pointer[ChimeraHandshakeObserver]\n\tchimeraCover atomic.Pointer[ChimeraCoverHooks]") + """
 // ChimeraPaddingSelector is an external policy callback. It sees only
 // packet sizes and peer identity, never encryption keys or payload bytes.
 // Set before bringing the device up. A nil callback preserves upstream behavior.
@@ -52,6 +52,61 @@ type ChimeraPaddingSelector func(peer *Peer, inner, framed, overhead, mtu, maxim
 
 func (device *Device) SetChimeraPaddingSelector(selector ChimeraPaddingSelector) {
     device.chimeraPadding.Store(&selector)
+}
+
+// ChimeraCoverHooks connect cover traffic. Take is offered every packet from the
+// tunnel interface and answers true when it keeps a copy, to be sent later with
+// ChimeraSend. Received sees packets that carry nothing; Keepalive may give the content of the next keepalive, so that it can
+// be padded like any other packet. Their first byte is zero, which every version
+// of this backend treats as a keepalive.
+type ChimeraCoverHooks struct {
+    Take func(*Peer, []byte) bool
+    Received func(*Peer, []byte)
+    Keepalive func(*Peer) []byte
+}
+
+func (device *Device) SetChimeraCoverHooks(hooks ChimeraCoverHooks) { device.chimeraCover.Store(&hooks) }
+
+// ChimeraCover queues one packet that carries nothing. It never starts a
+// handshake and never pushes out waiting packets.
+func (peer *Peer) ChimeraCover(content []byte) bool {
+    if len(content) == 0 || content[0] != 0 || !peer.isRunning.Load() || !peer.device.isUp() || len(peer.queue.staged) > QueueStagedSize/2 {
+        return false
+    }
+    keypair := peer.keypairs.Current()
+    if keypair == nil || keypair.sendNonce.Load() >= RejectAfterMessages || time.Since(keypair.created) >= peer.device.keychainExpireTime() {
+        return false
+    }
+    elem := peer.device.NewOutboundElement()
+    elem.isKeepalive = true
+    elem.chimeraFill(content)
+    container := peer.device.GetOutboundElementsContainer()
+    container.elems = append(container.elems, elem)
+    peer.StagePackets(container)
+    peer.SendStagedPackets()
+    return true
+}
+
+// ChimeraSend queues packets that Take kept, in order.
+func (peer *Peer) ChimeraSend(packets [][]byte) {
+    batch := peer.device.BatchSize()
+    for len(packets) > 0 && peer.isRunning.Load() {
+        n := min(len(packets), batch)
+        container := peer.device.GetOutboundElementsContainer()
+        for _, packet := range packets[:n] {
+            elem := peer.device.NewOutboundElement()
+            elem.chimeraFill(packet)
+            container.elems = append(container.elems, elem)
+        }
+        peer.StagePackets(container)
+        peer.SendStagedPackets()
+        packets = packets[n:]
+    }
+}
+
+func (elem *QueueOutboundElement) chimeraFill(content []byte) {
+    offset := MessageTransportHeaderSize + int(elem.padding)
+    elem.packet = elem.buffer[offset : offset+copy(elem.buffer[offset:], content)]
 }
 
 // Only immutable packet sizes and actual local send outcomes cross the boundary.
@@ -117,6 +172,25 @@ def send_evidence(s):
         err := peer.SendBuffers(bufs)""")
     return replace_once(s, '\t\tif err != nil {\n\t\t\tdevice.log.Errorf("%v - Failed to send data packets:', '\t\tif observe != nil { observe(err) }\n\t\tif err != nil {\n\t\t\tdevice.log.Errorf("%v - Failed to send data packets:')
 patch(send,send_evidence)
+patch(send,lambda s: replace_once(s, "\t\telem.isKeepalive = true\n\t\telemsContainer", '''\t\telem.isKeepalive = true
+        if hooks := peer.device.chimeraCover.Load(); hooks != nil && hooks.Keepalive != nil {
+            if content := hooks.Keepalive(peer); len(content) > 0 && content[0] == 0 {
+                elem.chimeraFill(content)
+            }
+        }
+\t\telemsContainer'''))
+patch(send,lambda s: replace_once(s, "\t\t\tif peer == nil {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\telemsForPeer, ok", '''\t\t\tif peer == nil {
+\t\t\t\tcontinue
+\t\t\t}
+            if hooks := device.chimeraCover.Load(); hooks != nil && hooks.Take != nil && hooks.Take(peer, elem.packet) {
+                continue
+            }
+\t\t\telemsForPeer, ok'''))
+patch(receive,lambda s: replace_once(s, "\t\t\tif len(elem.packet) == 0 || elem.packet[0] == 0 {\n", '''\t\t\tif len(elem.packet) == 0 || elem.packet[0] == 0 {
+                if hooks := device.chimeraCover.Load(); hooks != nil && hooks.Received != nil && len(elem.packet) > 0 {
+                    hooks.Received(peer, elem.packet)
+                }
+'''))
 patch(receive,lambda s: replace_once(s, "\t\tif len(bufs) > 0 {\n\t\t\t_, err := device.tun.device.Write", """
         if cb := device.chimeraReceive.Load(); len(bufs) > 0 && cb != nil && *cb != nil {
             (*cb)(peer,uint64(len(bufs)))

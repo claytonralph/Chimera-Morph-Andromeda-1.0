@@ -307,6 +307,18 @@ func (r *autopilotRun) describe(p autopilotPath) string {
 }
 
 // pathWatch notices a dead path within a few seconds.
+const (
+	knockAfter  = 6 * time.Second
+	knockEvery  = 2 * time.Second
+	knockLong   = 10 * time.Minute
+	knockSeldom = 10 * time.Second
+)
+
+type knocking struct {
+	count      uint64
+	last, next time.Time
+}
+
 type pathWatch struct {
 	count   uint64
 	last    time.Time // when something last arrived
@@ -343,6 +355,7 @@ func (r *autopilotRun) watch(now time.Time) bool {
 	if r.inbound == nil {
 		return false
 	}
+	r.knock(now)
 	if w.last.IsZero() {
 		w.count, w.last, w.quiet = r.inbound(), now, watchQuiet
 		if !r.activated.Before(now) || r.brain.Starting() {
@@ -563,6 +576,32 @@ func (r *autopilotRun) hop(now time.Time, fresh bool) bool {
 }
 
 // kick sends a handshake now instead of at the tunnel's next retry.
+// knock keeps asking while nothing comes back at all, so that the tunnel is up
+// again moments after the server or the network returns. The tunnel by itself
+// tries every five seconds and less and less often.
+func (r *autopilotRun) knock(now time.Time) {
+	if n := r.inbound(); n != r.knocked.count || r.knocked.last.IsZero() {
+		r.knocked = knocking{count: n, last: now}
+		return
+	}
+	silent := now.Sub(r.knocked.last)
+	if silent < knockAfter || now.Before(r.knocked.next) {
+		return
+	}
+	every := knockEvery
+	if silent > knockLong {
+		every = knockSeldom
+	}
+	r.knocked.next = now.Add(every + time.Duration(rand.Int64N(int64(every/2))))
+	r.mu.Lock()
+	carrier := r.carrier
+	r.mu.Unlock()
+	if carrier != nil && carrier.status().Connecting {
+		return // its own supervisor is at it
+	}
+	r.kick()
+}
+
 func (r *autopilotRun) kick() {
 	if r.handshake != nil {
 		r.handshake()
@@ -570,15 +609,20 @@ func (r *autopilotRun) kick() {
 }
 
 func deviceHandshake(dev *awgdevice.Device, peerKey string) func() {
+	return func() {
+		if p := devicePeer(dev, peerKey); p != nil {
+			_ = p.ChimeraHandshakeNow()
+		}
+	}
+}
+
+// devicePeer finds a peer by its public key in hexadecimal.
+func devicePeer(dev *awgdevice.Device, peerKey string) *awgdevice.Peer {
 	raw, err := hex.DecodeString(peerKey)
 	if err != nil || len(raw) != awgdevice.NoisePublicKeySize {
 		return nil
 	}
-	return func() {
-		if p := dev.LookupPeer(awgdevice.NoisePublicKey(raw)); p != nil {
-			_ = p.ChimeraHandshakeNow()
-		}
-	}
+	return dev.LookupPeer(awgdevice.NoisePublicKey(raw))
 }
 
 func endpointAddr(endpoint string) netip.Addr {

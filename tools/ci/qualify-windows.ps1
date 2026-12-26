@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$Architecture,
     [Parameter(Mandatory)][string]$ProfilePath,
-    [Parameter(Mandatory)][string]$Evidence
+    [Parameter(Mandatory)][string]$Evidence,
+    [string]$OlderPackage
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -91,7 +92,13 @@ $Session = $null
 try {
     $Native = $env:PROCESSOR_ARCHITECTURE.ToLowerInvariant()
     Check 'runs natively on the package architecture' ($Native -eq $Architecture) $Native
-    & (Join-Path $Package 'Install-Chimera.ps1')
+    if ($OlderPackage) {
+        & (Join-Path $OlderPackage 'Install-Chimera.ps1')
+        $Before = (& $App version | Out-String).Trim()
+        & (Join-Path $Package 'Install-Chimera.ps1')
+        $After = (& $App version | Out-String).Trim()
+        Check 'installer updates the older version' ($Before -match '^Chimera \d' -and $After -match '^Chimera \d' -and $Before -ne $After) "$Before to $After"
+    } else { & (Join-Path $Package 'Install-Chimera.ps1') }
     Check 'installer completes' (Test-Path $App)
     $Signature = Get-AuthenticodeSignature (Join-Path $env:ProgramFiles 'Chimera\wintun.dll')
     Check 'network driver library has a valid signature' ($Signature.Status -eq 'Valid') $Signature.SignerCertificate.Subject
@@ -169,8 +176,32 @@ try {
     Check 'app exits cleanly' ($Session.Process.WaitForExit(30000) -and $Session.Process.ExitCode -eq 0) $Session.Process.ExitCode
     $Session = $null
     Check 'internet works after exit' (Wait-Internet $true 30)
+
+    # Start with the computer: the scheduled task, run now as a logon would.
+    $Session = Start-App 'app-autostart'
+    $Refused = $false
+    try { & (Join-Path $Package 'Install-Chimera.ps1') } catch { $Refused = "$_" -match 'is running' }
+    Check 'installer refuses while the app is running' $Refused
+    $Choice = Invoke-App $Session '/api/settings' @{ autostart = $true }
+    $Task = Get-ScheduledTask -TaskName 'Chimera VPN' -ErrorAction SilentlyContinue
+    Check 'start with the computer creates its task' ($Choice.autostart -and $Task -and $Task.Actions[0].Execute -eq $App -and $Task.Principal.RunLevel -eq 'Highest') "$($Task.Actions[0].Execute) $($Task.Actions[0].Arguments) $($Task.Principal.RunLevel)"
+    try { $null = Invoke-App $Session '/api/quit' @{} } catch { Write-Host "quit: $_" }
+    $null = $Session.Process.WaitForExit(30000)
+    $Session = $null
+    Start-ScheduledTask -TaskName 'Chimera VPN'
+    Start-Sleep 8
+    $Quiet = @(Get-Process -Name chimera -ErrorAction SilentlyContinue)
+    # A hosted machine without a desktop session cannot run a logon task.
+    if ($Quiet.Count) {
+        Check 'the task starts the app in the background' ($Quiet.Count -eq 1) "$($Quiet.Count) running"
+        $Quiet | Stop-Process -Force
+        Start-Sleep 2
+    } else { Write-Host "NOTE: the task did not run here: $((Get-ScheduledTaskInfo -TaskName 'Chimera VPN').LastTaskResult)" }
     $Report = & (Join-Path $Package 'Uninstall-Chimera.ps1') -Inspect | ConvertFrom-Json
     Check 'removal review finds only installer files' ($Report.application_directory -eq 'present' -and $Report.unclassified_entries -eq 0) ($Report | ConvertTo-Json -Compress)
+    & (Join-Path $Package 'Uninstall-Chimera.ps1') -Remove
+    Check 'uninstall removes the app, its task and the shortcut' (-not (Test-Path (Join-Path $env:ProgramFiles 'Chimera')) -and -not (Get-ScheduledTask -TaskName 'Chimera VPN' -ErrorAction SilentlyContinue) -and -not (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Chimera VPN.lnk')))
+    Check 'internet works after the uninstall' (Wait-Internet $true 30)
 }
 catch { Check 'scenario completed' $false $_ }
 finally {

@@ -348,6 +348,7 @@ type autopilotRun struct {
 	searching bool // no backup worked: open every path
 	cooling   map[autopilotPath]pathCooling
 	watching  pathWatch
+	knocked   knocking
 	activated time.Time
 	handshake func() // sends a handshake at once (nil: not available)
 

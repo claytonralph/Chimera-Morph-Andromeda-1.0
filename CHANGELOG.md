@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.7
+
+Hides traffic patterns, sets servers up from the app, and starts with the computer.
+
+- New: **hide traffic patterns** (Settings; off, light or strong). An observer who cannot read the tunnel can still guess websites from the rhythm of the traffic. Packets now get one of two sizes, and the server and the device mix in empty packets at an even pace. In our test with 20 made-up websites, a classifier that named the right one in 92% of cases fell to 32% (light) and 12% (strong); blind guessing gives 5%. It uses about 2.5 (light) to 3.7 (strong) times the data for browsing and makes pages slower. It does not make anyone invisible; see [what was measured](docs/TRAFFIC-HIDING.md). The server has to run 1.0.7 to hide its side too.
+- New: **set up a server from the app** (Servers > Set up a new server). Enter the address and password of a fresh Linux server; Chimera installs itself there over SSH, adds the profile, and says which ports a provider's firewall has to allow. A server that already runs Chimera is updated, and this computer is added to it. The server's key is shown for confirmation before the password is sent, and the password is not stored. Also as `chimera setup-server`.
+- New: **start with the computer** and **turn the VPN on when Chimera starts** (Settings), on Windows and on Linux with systemd.
+- Importing a profile file now adds it to the list in one step, named after the file.
+- Back sooner after an outage: when the server or the network returns, the tunnel is up again within a few seconds, instead of up to half a minute.
+- Starting Chimera while it is running opens the running one.
+- Windows: the installer updates an existing installation and keeps servers and settings. **The 1.0.4 to 1.0.6 installers refused to do that**, although their release notes said to install over the old version. If you were stuck there: close Chimera and run the 1.0.7 installer.
+- Windows: `Uninstall-Chimera.cmd` removes the app. Before, there was only a list of what to delete by hand.
+- Works with servers and apps from 1.0.3 on.
+
 ## 1.0.6
 
 Works on servers that are not empty, says what is wrong, and moves between tunnels on Windows as it does on Linux. The Windows app was tested through a real Chimera server for the first time, which found three of the faults below.

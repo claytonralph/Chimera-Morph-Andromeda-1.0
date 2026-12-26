@@ -1,12 +1,13 @@
-# Project status: 1.0.6
+# Project status: 1.0.7
 
 | Area | Status |
 | --- | --- |
-| Windows app | Released for AMD64 and ARM64. Installer, tunnel adapter, kill switch, recovery and a change of network tested on GitHub's Windows machines. On AMD64 also browsing through a real server on the same machine and moving between tunnels while connections are cut. Browsing through a server across the internet not tested yet |
+| Windows app | Released for AMD64 and ARM64. Installer, update from 1.0.6, removal, start with Windows, tunnel adapter, kill switch, recovery and a change of network tested on GitHub's Windows machines. On AMD64 also browsing through a real server on the same machine and moving between tunnels while connections are cut. Browsing through a server across the internet not tested yet |
 | Linux app and server | Released for AMD64 and ARM64. Tested end to end in isolated networks, including blocked transports, ports and server addresses, moving between networks, crash recovery and a capture of all client packets for leaks |
-| Server installation | Tested on AMD64 and ARM64: service, second device, restart, update from 1.0.5, removal, and next to Docker, ufw and firewalld |
+| Server installation | Tested on AMD64 and ARM64: service, second device, restart, update from 1.0.6, removal, setup from the app over SSH, and next to Docker, ufw and firewalld |
+| Hiding traffic patterns | Measured with made-up websites in a lab, by us only. See [what was measured](TRAFFIC-HIDING.md) |
 | Race tests, static analysis, fuzzing | Passed on GitHub, with source tests on ARM64 as well |
-| Known vulnerabilities | None found reachable from the code by the scan for 1.0.6 |
+| Known vulnerabilities | None found reachable from the code by the scan for 1.0.7 |
 | Go module | [Published](https://pkg.go.dev/github.com/claytonralph/Chimera-Morph-Andromeda-1.0/sdk): 23 modules in one, without the VPN backend and QUIC transport |
 | Python package | [Published](https://pypi.org/project/chimera-morph/): controls the installed app |
 | Code signing | Not done |

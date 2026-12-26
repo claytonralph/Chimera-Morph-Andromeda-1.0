@@ -25,6 +25,7 @@ type coreTun struct {
 	closeOnce                                                                                    sync.Once
 	closeErr                                                                                     error
 	bindCloseFailed                                                                              atomic.Bool
+	hiding                                                                                       *dataplaneengine.Hiding[*awgdevice.Peer]
 	outboundPackets, inboundPackets, droppedPackets, inboundWriteErrors, inboundUncertainPackets atomic.Uint64
 }
 
@@ -154,6 +155,12 @@ func (t *coreTun) Close() error {
 
 // Backend callbacks translate only metadata; the neutral owner makes all engine decisions.
 func (t *coreTun) selectWirePadding(peer *awgdevice.Peer, inner, framed, overhead, mtu, maximum int) int {
+	if t.hiding.Mode(peer) != dataplaneengine.HideOff {
+		if framed <= smallWire && smallWire < maximum && t.hiding.SmallPackets(peer) {
+			return smallWire - framed
+		}
+		return maximum - framed
+	}
 	return t.packetRuntime.SelectWirePadding(peer, inner, framed, overhead, mtu, maximum)
 }
 func (t *coreTun) beforeSend(peer *awgdevice.Peer, samples []awgdevice.ChimeraSendSample) func(error) {
@@ -165,6 +172,7 @@ func (t *coreTun) beforeSend(peer *awgdevice.Peer, samples []awgdevice.ChimeraSe
 }
 func (t *coreTun) observePeerReceive(peer *awgdevice.Peer, count uint64) {
 	t.packetRuntime.ObservePeerReceive(peer, count)
+	t.hiding.Received(peer, int(count))
 }
 func (t *coreTun) observeEndpoint(peer *awgdevice.Peer, previous, current string) {
 	t.packetRuntime.ObserveEndpoint(peer, previous, current)

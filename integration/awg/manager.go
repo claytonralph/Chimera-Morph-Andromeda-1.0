@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"chimera.dev/awgadapter/configcompat/profile"
 	"chimera.dev/coreruntime"
+	"chimera.dev/dataplaneengine"
 	"chimera.dev/pq"
 	"errors"
 	"fmt"
@@ -62,6 +63,8 @@ type Manager struct {
 	startedAt             time.Time
 	expectsHandshake      bool
 	internet              *internetCheck
+	hideMode              dataplaneengine.HideMode // the app's setting
+	hidePeer              *awgdevice.Peer          // the server, on a device
 	logf                  LogFunc
 }
 
@@ -240,6 +243,7 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 		recovery = newReceiveRecovery(dev, func(format string, args ...any) { m.log("ERROR", format, args...) }, wrappedTun.inboundPackets.Load)
 		dev.SetChimeraReceiveStoppedCallback(recovery.OnStopped)
 	}
+	connectHiding(dev, wrappedTun, hidingServer(cfg))
 	dev.SetChimeraPaddingSelector(wrappedTun.selectWirePadding)
 	dev.SetChimeraEvidenceCallbacks(wrappedTun.beforeSend, wrappedTun.observePeerReceive)
 	if cfg.Interface.ChimeraMobility {
@@ -386,6 +390,10 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 			m.internet = startInternetCheck(probes, m.log)
 		}
 	}
+	if !hidingServer(cfg) && len(cfg.Peers) == 1 {
+		m.hidePeer = devicePeer(dev, cfg.Peers[0].PublicKey)
+		m.applyHiding()
+	}
 	m.lastErr = ""
 	m.startedAt = time.Now()
 	m.expectsHandshake = false
@@ -436,6 +444,7 @@ func (m *Manager) Disconnect() error {
 	defer m.mu.Unlock()
 	m.internet.stop()
 	m.internet = nil
+	m.hidePeer = nil
 	m.pq.stop()
 	m.pq = nil
 	m.mobility.stop()
@@ -540,6 +549,7 @@ func (m *Manager) Status() Status {
 	}
 	if m.dev != nil {
 		s.Internet = m.internet.current()
+		s.Hiding = m.hidingStatus()
 	}
 	s.DNSNote = "System DNS is unchanged in this split-tunnel build."
 	if m.pq != nil && m.dev != nil {

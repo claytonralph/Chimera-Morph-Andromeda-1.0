@@ -13,6 +13,17 @@ connect from the Chimera app by pressing ON.
 To see first whether something on the server would clash, run
 `sudo bash chimera-setup.sh check`. Before an install it changes nothing.
 
+## The easy way: from the app
+
+In Chimera 1.0.7 or newer, open **Servers > Set up a new server**, enter the
+server's IP address and password, and press **Set up server**. The app connects over
+SSH, shows the server's key for you to confirm, runs the steps below, and adds the
+finished profile. Then press **ON**. On a server that already runs Chimera it installs
+the current version if needed and adds this computer as another device. The password is
+used for this and not stored. The user has to be `root` or allowed to use `sudo`.
+
+The rest of this page is the same by hand.
+
 ## Install
 
 Copy the server package to the VPS and run the setup script:

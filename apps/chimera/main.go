@@ -65,6 +65,11 @@ type appServer struct {
 	blockLeftBehind  func() (bool, error)
 	restoreHost      func() error
 	blockedByEarlier bool
+	settingsMu       sync.Mutex
+	setHiding        func(string) error
+	setupJob         serverSetupJob
+	autostartState   func() bool // tests replace these two
+	autostartSet     func(bool) error
 }
 
 func main() {
@@ -105,6 +110,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "setup-server" {
+		if err := runServerSetup(os.Args[2:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "verify-release" {
 		if err := runReleaseCheck(os.Args[2:], os.Stdout); err != nil {
 			log.Fatal(err)
@@ -114,6 +125,7 @@ func main() {
 	keygen := flag.Bool("keygen", false, "generate a WireGuard-compatible key pair")
 	iface := flag.String("interface", "", "default tunnel interface name")
 	noBrowser := flag.Bool("no-browser", false, "print the local URL instead of opening a browser")
+	background := flag.Bool("background", false, "start without opening the page (used when Chimera starts with the computer)")
 	elevated := flag.Bool("elevated", false, "internal elevation marker")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -141,6 +153,19 @@ func main() {
 	}
 	if runtime.GOOS == "linux" && os.Geteuid() != 0 {
 		log.Fatal("run Chimera as root for TUN and route configuration: sudo ./chimera")
+	}
+	if address := (&appServer{}).findRunning(); address != "" && !*noBrowser {
+		if *background {
+			return
+		}
+		fmt.Println("Chimera is already running. Open this private local URL in your browser: " + address)
+		if runtime.GOOS == "windows" {
+			_ = openBrowser(address)
+		}
+		return
+	}
+	if *background {
+		leaveConsole()
 	}
 	logs, diagnostics, err := composeDesktopTelemetry()
 	if err != nil {
@@ -175,11 +200,14 @@ func main() {
 	mux.HandleFunc("/api/status", app.authorized(app.status))
 	mux.HandleFunc("/api/logs", app.authorized(app.logOutput))
 	mux.HandleFunc("/api/connect", app.authorized(app.connect))
+	mux.HandleFunc("/api/server-setup", app.authorized(app.serverSetup))
+	mux.HandleFunc("/api/settings", app.authorized(app.settings))
 	mux.HandleFunc("/api/servers", app.authorized(app.servers))
 	mux.HandleFunc("/api/disconnect", app.authorized(app.disconnect))
 	mux.HandleFunc("/api/restore", app.authorized(app.restore))
 	mux.HandleFunc("/api/keygen", app.authorized(app.keygen))
 	mux.HandleFunc("/api/quit", app.authorized(app.quit))
+	app.applySettings(app.loadSettings())
 	server := &http.Server{
 		Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		// Connecting on Windows runs several native commands in turn; the
@@ -189,9 +217,17 @@ func main() {
 	app.server = server
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	starting, stopStarting := context.WithCancel(context.Background())
+	defer stopStarting()
+	retire := func() {}
 	serveErr := app.serveDesktopHost(listener, sig, func() {
 		launchURL := app.origin + "#" + app.token
+		retire = app.announceRunning(launchURL)
+		go app.connectAtStart(starting)
 		logs.Add("INFO", "Loopback-only control UI listening at "+app.origin)
+		if *background {
+			return
+		}
 		if !*noBrowser && runtime.GOOS == "windows" {
 			go func() {
 				if err := openBrowser(launchURL); err != nil {
@@ -205,6 +241,8 @@ func main() {
 		log.Printf("shutdown cleanup failed; replacement refused; retry shutdown: %v", err)
 	})
 	signal.Stop(sig)
+	stopStarting()
+	retire()
 	if serveErr != nil {
 		log.Fatalf("application shutdown: %v", serveErr)
 	}

@@ -22,6 +22,15 @@ type SessionBackend interface {
 	Wait() <-chan struct{}
 }
 
+// HidingStatus says how traffic patterns are hidden: the mode (off, light or
+// strong), whether the server does the same in its direction, and how many
+// cover packets this device sent.
+type HidingStatus struct {
+	Mode     string `json:"mode"`
+	BothWays bool   `json:"both_ways"`
+	Covers   uint64 `json:"covers"`
+}
+
 // Status is local readback, not an attestation of remote traffic delivery.
 type Status struct {
 	SessionStartedAt            string          `json:"session_started_at,omitempty"`
@@ -67,6 +76,8 @@ type Status struct {
 	// Internet: does the server pass this device's traffic on? checking, ok,
 	// blocked or no_dns; empty when the profile cannot be judged.
 	Internet string `json:"internet,omitempty"`
+	// Hiding of traffic patterns on this connection (nil on a server).
+	Hiding *HidingStatus `json:"hiding,omitempty"`
 }
 
 // ModuleStatus is one Chimera module's activation state.

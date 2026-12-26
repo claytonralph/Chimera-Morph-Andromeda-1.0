@@ -11,7 +11,9 @@ random token in the page address. On Windows it asks for administrator rights
 (the tunnel adapter, routes and kill switch need them) and opens the page in
 the browser. On Linux run it with `sudo` and open the address it prints.
 
-Add a device profile under **Servers** and press **ON**. The profile from
+Under **Servers**, either import a device profile, or choose **Set up a new
+server** and enter the address and password of a fresh Linux server: the app
+installs Chimera there over SSH and adds the profile. Then press **ON**. The profile from
 `chimera-setup.sh` turns on everything by default: full tunnel with the kill
 switch, VPN DNS, Autopilot with all its transports, Intelligence, and
 post-quantum key renewal (a hybrid ML-KEM-768 + X25519 exchange inside the
@@ -20,6 +22,22 @@ shows when the key was last renewed). Saved
 servers are kept in the user's configuration folder, next to Autopilot's
 per-network memory: encrypted for the current user with DPAPI on Windows, and
 in an owner-only file on Linux.
+
+**Settings** can start Chimera with the computer (a scheduled task on Windows,
+the systemd service `chimera-app` on Linux; the program has to be in a folder
+only administrators can change), turn the VPN on when it starts, and [hide
+traffic patterns](../../docs/TRAFFIC-HIDING.md). On Linux, `sudo ./chimera` prints
+the page address of the app that is already running.
+
+The server setup also works from a terminal. The password is read from
+`CHIMERA_SSH_PASSWORD`; with `--key` it is the key's passphrase:
+
+```sh
+chimera setup-server --host 203.0.113.7 --device laptop --output laptop.conf
+```
+
+It first prints the server's key. If it is the right one, run it again with
+`--fingerprint SHA256:…`.
 
 Windows needs `wintun.dll` beside `chimera.exe`; `Install-Chimera.cmd` fetches
 the official signed copy and checks its hash.
@@ -61,5 +79,8 @@ simpler way to get a full Autopilot profile with post-quantum renewal.
 ## Removing it
 
 Linux server: `sudo bash chimera-setup.sh uninstall` (add `--purge` to delete
-keys and profiles). Windows: `Uninstall-Chimera.ps1 -Inspect` lists what the
-installer created; remove `C:\Program Files\Chimera` and the desktop shortcut.
+keys and profiles). Windows app: close Chimera (**Settings > Quit Chimera**) and run
+`Uninstall-Chimera.cmd` from the package. Saved servers and settings stay in
+`%APPDATA%\Chimera`; delete that folder too if you do not need them any more.
+Linux app: turn off **Start with the computer**, quit, and delete its folder and
+`/root/.config/Chimera`.

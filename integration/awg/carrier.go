@@ -75,7 +75,7 @@ type carrierSupervision struct {
 // Variables only so tests can shorten them; production never changes them.
 var (
 	carrierRetryMin = time.Second
-	carrierRetryMax = 30 * time.Second
+	carrierRetryMax = 10 * time.Second
 	// An instance that ran this long resets the backoff to carrierRetryMin.
 	carrierStableAfter = 60 * time.Second
 	carrierDialTimeout = 15 * time.Second

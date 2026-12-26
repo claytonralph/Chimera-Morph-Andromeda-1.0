@@ -1,7 +1,9 @@
 ﻿# SPDX-License-Identifier: Apache-2.0
-# Ordinary desktop removal review. No service, driver or network actions.
+# -Inspect: removal review; no service, driver or network actions.
+# -Remove: removes the app that Install-Chimera installed. Saved servers and
+# settings stay in the user's profile (%APPDATA%\Chimera).
 [CmdletBinding()]
-param([switch]$Inspect)
+param([switch]$Inspect, [switch]$Remove)
 $ErrorActionPreference = 'Stop'
 
 # Walk from a local drive root towards the requested object's parent. A
@@ -120,13 +122,37 @@ function Get-ChimeraRemovalInventory {
     [pscustomobject]$Report
 }
 
-# The historical installer does not retain an independently trusted installed
-# file inventory or native retirement receipt. Never recursively delete its
-# directory, even when all visible names resemble a normal installation.
-if (-not $Inspect) {
-    throw 'Automatic removal unavailable: installed ownership and resource retirement are not attested. Use -Inspect for a read-only review.'
-}
+if (-not $Inspect -and -not $Remove) { throw 'Use -Remove to remove Chimera, or -Inspect for a read-only review.' }
 $ProgramFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
 $Desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::Desktop)
 if (-not $ProgramFiles -or -not $Desktop) { throw 'Removal inspection locations unavailable.' }
-Get-ChimeraRemovalInventory -Target (Join-Path $ProgramFiles 'Chimera') -ShortcutPath (Join-Path $Desktop 'Chimera VPN.lnk') | ConvertTo-Json -Compress
+$Target = Join-Path $ProgramFiles 'Chimera'
+$ShortcutPath = Join-Path $Desktop 'Chimera VPN.lnk'
+$Report = Get-ChimeraRemovalInventory -Target $Target -ShortcutPath $ShortcutPath
+if ($Inspect) { $Report | ConvertTo-Json -Compress; return }
+
+$Principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run this as Administrator, or use Uninstall-Chimera.cmd.' }
+if ($Report.application_directory -eq 'absent') { Write-Host 'Chimera is not installed.'; return }
+if ($Report.application_directory -ne 'present' -or $Report.reparse_entries) { throw "Unexpected installation folder ($($Report.application_directory)). Nothing was removed." }
+$App = Join-Path $Target 'chimera.exe'
+if (@(Get-Process -Name chimera -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $App }).Count) {
+    throw 'Chimera is running. Open it, press OFF, choose Settings > Quit Chimera, then run this again.'
+}
+# A kill switch left by a crash would keep the internet blocked for good once
+# the program that can remove it is gone.
+if (Test-Path -LiteralPath $App) {
+    & $App recover
+    if ($LASTEXITCODE -ne 0) { throw 'The network could not be restored, so Chimera was not removed. Start it and press Restore internet first.' }
+}
+if ($Report.kill_switch_checkpoint) { throw 'The Windows Firewall lockdown is still on. Run Set-ChimeraLockdown.ps1 -Action Remove first.' }
+if (Get-ScheduledTask -TaskName 'Chimera VPN' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName 'Chimera VPN' -Confirm:$false }
+# Only what the installer put there, by name.
+foreach ($Name in 'chimera.exe', 'wintun.dll', 'WINTUN-PREBUILT-LICENSE.txt', 'Set-ChimeraLockdown.ps1', 'Set-ChimeraTunnelNetwork.ps1') {
+    Remove-Item -LiteralPath (Join-Path $Target $Name) -Force -ErrorAction SilentlyContinue
+}
+if ($Report.notices_directory_present) { Remove-Item -LiteralPath (Join-Path $Target 'notices') -Recurse -Force }
+if ($Report.shortcut -eq 'present_unverified') { Remove-Item -LiteralPath $ShortcutPath -Force }
+if (@(Get-ChildItem -LiteralPath $Target -Force).Count) { Write-Host "Chimera removed. $Target still holds files that are not Chimera's." }
+else { Remove-Item -LiteralPath $Target -Force; Write-Host 'Chimera removed.' }
+Write-Host "Your saved servers and settings are still in $(Join-Path $env:APPDATA 'Chimera'); delete that folder too if you do not need them."

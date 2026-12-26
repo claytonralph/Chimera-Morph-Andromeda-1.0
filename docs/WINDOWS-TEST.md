@@ -9,7 +9,7 @@ Administrator** for the firewall commands below.
 
 ## 1. Connect on an open network
 
-1. Install with `Install-Chimera.cmd` (it asks for administrator rights),
+1. Install or update with `Install-Chimera.cmd` (it asks for administrator rights),
    or run `chimera.exe` from an unpacked folder with `wintun.dll` beside it.
    Start Chimera, add the profile under **Servers**, press **ON**.
 2. The home screen should say *Autopilot: connected over direct UDP — no

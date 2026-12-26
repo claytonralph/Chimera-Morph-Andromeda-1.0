@@ -30,7 +30,7 @@ install -m 0644 LICENSE NOTICE THIRD-PARTY-LICENSES.txt THIRD-PARTY-NOTICES.md "
 case "$goos" in
 windows)
   GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$dir/chimera.exe" ./apps/chimera
-  install -m 0644 deploy/windows/Install-Chimera.cmd deploy/windows/Install-Chimera.ps1 deploy/windows/Uninstall-Chimera.ps1 "$dir/"
+  install -m 0644 deploy/windows/Install-Chimera.cmd deploy/windows/Install-Chimera.ps1 deploy/windows/Uninstall-Chimera.cmd deploy/windows/Uninstall-Chimera.ps1 "$dir/"
   install -m 0644 docs/WINDOWS-TEST.md "$dir/WINDOWS-TEST.md"
   (cd "$dir" && sha256sum chimera.exe > SHA256SUMS.txt)
   (cd "$out" && rm -f "$name.zip" && "${PYTHON:-python3}" -c 'import shutil,sys; shutil.make_archive(sys.argv[1], "zip", ".", sys.argv[1])' "$name")

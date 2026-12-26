@@ -273,14 +273,14 @@ class Lab:
             raise RuntimeError('the app did not print its control address')
         self.origin, self.token = m.groups()
 
-    def api(self, path, body=None, timeout=60):
+    def api(self, path, body=None, timeout=60, method=None):
         """Calls the app's local API from inside the client namespace."""
         code = ('import sys,json,urllib.request,urllib.error\n'
                 'd=json.load(sys.stdin)\n'
-                'r=urllib.request.Request(d["o"]+d["p"],data=None if d["b"] is None else json.dumps(d["b"]).encode(),headers={"Authorization":"Bearer "+d["t"],"Origin":d["o"],"Content-Type":"application/json"})\n'
+                'r=urllib.request.Request(d["o"]+d["p"],data=None if d["b"] is None else json.dumps(d["b"]).encode(),method=d["m"],headers={"Authorization":"Bearer "+d["t"],"Origin":d["o"],"Content-Type":"application/json"})\n'
                 'try:\n x=urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r,timeout=d["s"]); print(json.dumps([x.status,x.read().decode()]))\n'
                 'except urllib.error.HTTPError as e: print(json.dumps([e.code,e.read().decode()]))\n')
-        p = run(*self.inside('cli', sys.executable, '-c', code), input=json.dumps({'o': self.origin, 't': self.token, 'p': path, 'b': body, 's': timeout}), ok=False, timeout=timeout + 20)
+        p = run(*self.inside('cli', sys.executable, '-c', code), input=json.dumps({'o': self.origin, 't': self.token, 'p': path, 'b': body, 's': timeout, 'm': method or ('GET' if body is None else 'POST')}), ok=False, timeout=timeout + 20)
         if p.returncode:
             return 0, p.stderr[-300:]
         status, text = json.loads(p.stdout)
@@ -396,6 +396,26 @@ def scenario(lab):
     check('no packet left the client outside the tunnel on an open network', not leaked, f'{len(leaked)} leaked {leaked[:3]}')
     check('post-quantum key renewal completes', pq, (pq or lab.status()).get('continuous_pq'))
     traffic(lab, 'after key renewal')
+
+    # Hiding traffic patterns: the server follows the app, and nothing breaks.
+    def hiding(mode, both):
+        code, body = lab.api('/api/settings', {'hiding': mode})
+        for _ in range(3):
+            lab.fetch('/')
+        s = wait(lambda: (lambda h: h if h.get('mode') == mode and h.get('both_ways') is both else None)(lab.status().get('hiding') or {}), 10)
+        return check(f'hiding traffic patterns: {mode}', code == 200 and s, s or f'{code} {body} {lab.status().get("hiding")}'), s or {}
+    _, before = hiding('strong', True)
+    traffic(lab, 'while hiding')
+    now = lab.status().get('hiding') or {}
+    check('while hiding: empty packets are mixed in', now.get('covers', 0) > before.get('covers', 0), now)
+    p, path = lab.ping()
+    time.sleep(12)
+    p.send_signal(signal.SIGINT)
+    p.wait()
+    took = sorted(float(m) for m in re.findall(r'time=([\d.]+)', path.read_text()))
+    check('while hiding: a steady stream is delayed by less than 50 ms and loses nothing', len(took) >= 100 and took[len(took) // 2] < 50, f'{len(took)} answers, median {took[len(took) // 2] if took else 0:.0f} ms, slowest {took[-1] if took else 0:.0f} ms')
+    if not os.environ.get('CHIMERA_E2E_KEEP_HIDING'):
+        hiding('off', False)
 
     # Repeated ON/OFF: every admission must confirm its protection.
     refused = []
@@ -583,6 +603,18 @@ def scenario(lab):
     code, body = lab.api('/api/disconnect', {})
     r = lab.fetch('/')
     check('OFF returns to normal networking', code == 200 and r and r[0] == CLIENT, r if code == 200 else body)
+    # The app turns the VPN on by itself when it is told to.
+    lab.api('/api/servers', {'version': 1, 'profiles': [{'name': 'Home', 'config': lab.profile.strip()}], 'selected': 0}, method='PUT')
+    lab.api('/api/settings', {'auto_connect': True})
+    lab.stop(lab.app)
+    lab.start_app()
+    check('connects by itself when the app starts', wait(lab.tunnelled, 60, .5))
+    second = run(*lab.inside('cli', str(lab.app_pkg / 'chimera')), ok=False, timeout=30)
+    check('starting the app again shows the running one', second.returncode == 0 and f'{lab.origin}#{lab.token}' in second.stdout, second.returncode)
+    lab.api('/api/settings', {'auto_connect': False})
+    code, body = lab.api('/api/disconnect', {})
+    r = lab.fetch('/')
+    check('OFF works after it', code == 200 and r and r[0] == CLIENT, r if code == 200 else body)
     lab.save_logs('app-log-final')
     check('app exits cleanly', lab.stop(lab.app) == 0, lab.app.returncode)
     left = [n for n, now, was in (('resolver', run(*lab.inside('cli', 'cat', '/etc/resolv.conf')).stdout, resolver),

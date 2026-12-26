@@ -552,3 +552,52 @@ test('a tunnel without internet is said in plain words',async()=>{
     [state,note,hidden]=await show({internet:'ok'});assert.equal(state,'Authenticated tunnel');assert.equal(note,'');assert.equal(hidden,true);
     [state,note]=await show({connected:false,connection_state:'no_handshake'});assert.match(note,/server does not answer/);
 });
+
+test('the choices come from the app and a refused one is put back',async()=>{
+    const f=fixture();const load=f.run('loadChoices()');f.respond(f.next('/api/settings'),{hiding:'light',auto_connect:true,autostart:false});await load;
+    assert.equal(f.get('hiding').value,'light');assert.equal(f.get('autoconnect').checked,true);assert.equal(f.get('autostart').checked,false);
+    f.get('hiding').value='strong';const one=f.get('hiding').onchange();await tick();let post=f.next('/api/settings');
+    assert.deepEqual(JSON.parse(post.options.body),{hiding:'strong'});f.respond(post,{hiding:'strong',auto_connect:true,autostart:false});await one;
+    f.get('autostart').checked=true;const two=f.get('autostart').onchange();await tick();post=f.next('/api/settings');
+    post.resolve({ok:false,status:409,text:async()=>'install Chimera first'});await tick();
+    f.respond(f.next('/api/settings'),{hiding:'strong',auto_connect:true,autostart:false});await two;
+    assert.equal(f.get('autostart').checked,false);assert.match(f.get('message').textContent,/install Chimera first/);
+});
+
+test('hiding says whether the server takes part',async()=>{
+    const f=fixture();
+    const show=async(extra,connected=true)=>{const r=f.run('refresh()');await finish(f,f.next('/api/status'),{...status(connected?'authenticated':'disconnected',connected),...extra});await r;return [f.get('hidingnote').hidden,f.get('hidingnote').textContent];};
+    let [hidden,text]=await show({hiding:{mode:'strong',both_ways:true,covers:5}});assert.equal(hidden,false);assert.match(text,/both directions/);
+    [hidden,text]=await show({hiding:{mode:'light',both_ways:false,covers:0}});assert.match(text,/1\.0\.7 or newer/);
+    [hidden]=await show({hiding:{mode:'off',both_ways:false,covers:0}});assert.equal(hidden,true);
+    [hidden]=await show({});assert.equal(hidden,true);
+    [hidden]=await show({hiding:{mode:'strong',both_ways:true}},false);assert.equal(hidden,true);
+});
+
+test('setting up a server asks about its key, forgets the password and adds the server',async()=>{
+    const f=blankFields(fixture());const load=f.run('loadServers()');f.respond(f.next('/api/servers'),{stored:false,profiles:[],selected:-1});await load;
+    f.get('setuphost').value='203.0.113.7';f.get('setupuser').value='root';f.get('setuppassword').value='fixture-word';f.get('setupdevice').value='laptop';f.get('setupport').value='22';f.get('setupkey').files=[];
+    f.run('setTimeout=()=>1');
+    f.get('setupstart').onclick();await tick();let post=f.next('/api/server-setup');let sent=JSON.parse(post.options.body);
+    assert.equal(sent.host,'203.0.113.7');assert.equal(sent.password,'fixture-word');assert.equal(sent.fingerprint,'');
+    f.respond(post,{});await tick();f.respond(f.next('/api/server-setup'),{running:false,steps:['Connecting'],fingerprint:'SHA256:abc'});await tick();await tick();
+    assert.equal(f.get('setupconfirm').hidden,false);assert.equal(f.get('setupfingerprint').textContent,'SHA256:abc');
+    f.get('setupyes').onclick();await tick();post=f.next('/api/server-setup');assert.equal(JSON.parse(post.options.body).fingerprint,'SHA256:abc');
+    f.respond(post,{});await tick();f.respond(f.next('/api/server-setup'),{running:false,steps:['Connecting','Done'],result:{name:'My server',profile:'[Interface]\nPrivateKey = x'}});await tick();await tick();
+    assert.equal(f.get('setuppassword').value,'');assert.equal(f.run('setupRequest'),null);assert.equal(f.run('sessionProfiles.size'),1);
+    assert.equal(f.run('[...sessionProfiles.values()][0].name'),'My server');assert.match(f.get('message').textContent,/ready/);
+});
+
+test('saying no to an unknown server sends nothing more',async()=>{
+    const f=blankFields(fixture());f.run('setTimeout=()=>1');f.get('setuphost').value='203.0.113.7';f.get('setuppassword').value='fixture-word';f.get('setupkey').files=[];
+    f.get('setupstart').onclick();await tick();f.respond(f.next('/api/server-setup'),{});await tick();
+    f.respond(f.next('/api/server-setup'),{running:false,steps:[],fingerprint:'SHA256:abc'});await tick();await tick();
+    f.get('setupno').onclick();await tick();assert.throws(()=>f.next('/api/server-setup'),/missing/);assert.equal(f.get('setuppassword').value,'');assert.equal(f.run('setupRequest'),null);
+});
+
+test('importing a file adds it under its own free name',async()=>{
+    const f=blankFields(fixture());const load=f.run('loadServers()');f.respond(f.next('/api/servers'),{stored:false,profiles:[],selected:-1});await load;
+    const add=async()=>{f.get('import').files=[{name:'laptop.conf',size:12,text:async()=>'[Interface]\n'}];await f.get('import').onchange();};
+    await add();await add();
+    assert.deepEqual([...f.run('[...sessionProfiles.values()].map(p=>p.name)')],['laptop','laptop 2']);
+});

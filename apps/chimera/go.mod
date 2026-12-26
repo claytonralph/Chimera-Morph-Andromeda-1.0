@@ -17,5 +17,6 @@ require (
 	chimera.dev/resourcemonitor v0.0.0
 	chimera.dev/resourceprobe v0.0.0
 	chimera.dev/winsecret v0.8.259-dev.1
+	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.47.0
 )

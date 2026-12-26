@@ -137,11 +137,16 @@ jobs:
           mkdir server
           tar -xzf packages/chimera-server-*-linux-${{ matrix.arch }}.tar.gz -C server --strip-components=1
           # The version people have now, to update it as they would.
-          old=1.0.5
+          old=1.0.6
           curl -fsSL --retry 3 -o old.tar.gz "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-server-$old-linux-${{ matrix.arch }}.tar.gz"
           mkdir older
           tar -xzf old.tar.gz -C older --strip-components=1
           sudo bash tools/ci/qualify-server-install.sh server older
+      - name: Set up a server from the app, over SSH
+        run: |
+          mkdir app
+          tar -xzf packages/chimera-[0-9]*-linux-${{ matrix.arch }}.tar.gz -C app --strip-components=1
+          sudo bash tools/ci/qualify-server-setup.sh app packages/chimera-server-*-linux-${{ matrix.arch }}.tar.gz older
 
   windows:
     name: Windows (${{ matrix.arch }})
@@ -168,7 +173,12 @@ jobs:
           $zip = Get-ChildItem packages -Filter "chimera-*-windows-${{ matrix.arch }}.zip"
           Expand-Archive $zip.FullName -DestinationPath unpacked
           $package = (Get-ChildItem unpacked -Directory).FullName
-          & tools/ci/qualify-windows.ps1 -Package $package -Architecture ${{ matrix.arch }} -ProfilePath packages/throwaway-profile.conf -Evidence evidence
+          # The version people have now, to update it as they would.
+          $old = '1.0.6'
+          Invoke-WebRequest -UseBasicParsing "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-$old-windows-${{ matrix.arch }}.zip" -OutFile old.zip
+          Expand-Archive old.zip -DestinationPath older
+          $older = (Get-ChildItem older -Directory).FullName
+          & tools/ci/qualify-windows.ps1 -Package $package -OlderPackage $older -Architecture ${{ matrix.arch }} -ProfilePath packages/throwaway-profile.conf -Evidence evidence
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
