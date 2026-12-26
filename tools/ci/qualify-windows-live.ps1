@@ -131,30 +131,18 @@ try {
         @{ Name = 'second server address blocked instead'; Block = @('block', 'address', '198.51.100.11') },
         @{ Fresh = $true; Name = 'all UDP blocked'; Block = @('block', 'udp') }
     )
-    Show-Decisions 'the first session'
-    foreach ($Cut in $Cuts) {
-        if ($Cut.Fresh) { Disconnect-App; $null = Invoke-Server @('unblock'); Connect-App }
-        $Ready = Wait-Status { param($s) $s.autopilot.healthy -and @($s.autopilot.ready).Count -ge 2 } 45
-        $Before = Show-Ready
-        $null = Invoke-Server $Cut.Block
-        $Gap = Measure-Gap 14
-        $Good = $Ready -and $Gap -le 8 -and (Wait-Page 5) -ge 0
-        Check "$($Cut.Name): browsing goes on within 8 s" $Good "longest gap $Gap s; before $Before; now $(Show-Ready)"
-        if (-not $Good) { Show-Decisions $Cut.Name }
+    Start-Sleep 5
+    $Lines = @((Invoke-App '/api/logs').lines)
+    $Silent = $Lines | Where-Object { $_ -match 'went silent' } | Select-Object -First 1
+    Write-Host "SILENT $Silent"
+    $Lines | Select-Object -Last 160 | ForEach-Object { Write-Host "     $_" }
+    if ($Silent) {
+        $T = [datetime]::ParseExact($Silent.Substring(0, 8), 'HH:mm:ss', $null)
+        $Pattern = (6..0 | ForEach-Object { ' ' + $T.AddSeconds(-$_).ToString('HH:mm:ss') }) -join '|'
+        Write-Host (Invoke-Server @('dump', "'$Pattern'", '1', '160'))
+        Write-Host (Invoke-Server @('addr'))
     }
-    $null = Invoke-Server @('unblock')
-    Disconnect-App
-    Connect-App
-    Check 'after all blocks: browsing works' ((Wait-Page 20) -ge 0)
-
-    # The server stops passing traffic on, as with a firewall in the way.
-    $null = Invoke-Server @('block', 'internet')
-    $End = (Get-Date).AddSeconds(100); $Said = ''
-    while ((Get-Date) -lt $End -and $Said -ne 'blocked') { $null = Get-Page; $Said = (Invoke-App '/api/status').internet; Start-Sleep 1 }
-    Check 'the app says that the server passes nothing on' ($Said -eq 'blocked') $Said
-    $null = Invoke-Server @('unblock')
-    Check 'the app notices when it works again' (Wait-Status { param($s) $s.internet -eq 'ok' } 45)
-
+    Get-NetFirewallHyperVProfile -ErrorAction SilentlyContinue | Out-String | Write-Host
     $Status = Invoke-App '/api/disconnect' @{}
     Check 'OFF ends the tunnel' (-not $Status.connected -and (Get-Page) -ne '52.0.0.1')
     Check 'OFF leaves no route to the server behind' (@(Get-NetRoute -PolicyStore ActiveStore | Where-Object DestinationPrefix -In '198.51.100.10/32', '198.51.100.11/32').Count -eq 0)

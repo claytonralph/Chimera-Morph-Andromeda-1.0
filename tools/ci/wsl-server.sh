@@ -15,7 +15,7 @@ first=198.51.100.10 second=198.51.100.11 web=52.0.0.80
 case "${1:?command}" in
 prepare)
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables iproute2 iptables python3 > /dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables iproute2 iptables python3 tcpdump > /dev/null
   rm -rf "$work"; mkdir -p "$work/package" "$work/root"
   tar -xzf "$2" -C "$work/package" --strip-components=1
   test -c /dev/net/tun || modprobe tun || true
@@ -47,6 +47,8 @@ serve)
   nft -f "$work/root/etc/chimera/firewall.nft"
   bash "$work/root/etc/chimera/firewall.sh" up || true
   mkdir -p /run/chimera /var/lib/chimera
+  tcpdump -i eth0 -nn -tttt -l -s 60 'net 198.51.100.0/24 or udp port 51820 or arp' > "$work/dump.txt" 2>/dev/null &
+  ( while sleep 1; do date +%T; ip -br addr show eth0; ip route get "$(ip route show default | awk '{print $3}')"; done ) > "$work/addr.txt" &
   exec "$work/root/usr/local/sbin/chimera-server" --config "$work/root/etc/chimera/server.conf" --interface chimera0 --gateway web0 --endurance-probe
   ;;
 block)
@@ -64,6 +66,8 @@ block)
     nft 'add table inet censor; add chain inet censor through { type filter hook forward priority -300; }; add rule inet censor through iifname chimera0 drop'
   fi
   ;;
+dump) grep -E "$2" "$work/dump.txt" | awk "NR%${3:-1}==0" | cut -c12-150 | head -${4:-90} ;;
+addr) uniq -f1 "$work/addr.txt" | tail -12 ;;
 unblock) nft delete table inet censor 2>/dev/null || true ;;
 *) exit 2 ;;
 esac
