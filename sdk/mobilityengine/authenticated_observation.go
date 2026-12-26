@@ -27,6 +27,13 @@ func NewAuthenticatedEndpointObserver[K comparable](enabled bool) *Authenticated
 	return &AuthenticatedEndpointObserver[K]{enabled: enabled, peers: make(map[K]*mobilityObservation)}
 }
 
+// Release forgets every peer once the backend that owns them has closed.
+func (m *AuthenticatedEndpointObserver[K]) Release() {
+	m.mu.Lock()
+	clear(m.peers)
+	m.mu.Unlock()
+}
+
 func (m *AuthenticatedEndpointObserver[K]) Observe(peer K, previous, current string) {
 	if !m.enabled || peer == *new(K) {
 		return

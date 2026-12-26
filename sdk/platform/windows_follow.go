@@ -16,12 +16,13 @@ type WindowsServerRoutes struct {
 	servers  []netip.Addr
 	original WindowsPhysicalPath
 	current  WindowsPhysicalPath
+	router   WindowsPhysicalPath // the default route when they were made
 }
 
 // NewWindowsServerRoutes describes the routes ConfigureWindowsProtectedIPv4
-// installed for this plan.
-func NewWindowsServerRoutes(p WindowsProtectedIPv4Plan) *WindowsServerRoutes {
-	r := &WindowsServerRoutes{original: p.Physical, current: p.Physical}
+// installed for this plan, while the device's default route was router.
+func NewWindowsServerRoutes(p WindowsProtectedIPv4Plan, router WindowsPhysicalPath) *WindowsServerRoutes {
+	r := &WindowsServerRoutes{original: p.Physical, current: p.Physical, router: router}
 	seen := map[netip.Addr]bool{}
 	for _, e := range p.Endpoints {
 		if !seen[e.IP] {
@@ -35,6 +36,17 @@ func NewWindowsServerRoutes(p WindowsProtectedIPv4Plan) *WindowsServerRoutes {
 // Current is the physical path the routes use.
 func (r *WindowsServerRoutes) Current() WindowsPhysicalPath { return r.current }
 
+// Target is the path to the server while the device's default route is the
+// given one. A server that was not behind the default router to begin with (on
+// the same local network, or with a route of its own) stays where it was until
+// that router changes.
+func (r *WindowsServerRoutes) Target(router WindowsPhysicalPath) WindowsPhysicalPath {
+	if router.Index == r.router.Index && router.NextHop == r.router.NextHop {
+		return r.original
+	}
+	return router
+}
+
 // Move points the server routes at another physical path. The kill switch is
 // not touched: it permits the server by address, whatever the interface. A
 // failure leaves Current unchanged, so the caller can try again.
@@ -42,7 +54,7 @@ func (r *WindowsServerRoutes) Move(to WindowsPhysicalPath, run WindowsRunner) er
 	if to == r.current {
 		return nil
 	}
-	if to.Index == 0 || !to.NextHop.Is4() || to.NextHop.IsUnspecified() {
+	if to != r.original && (to.Index == 0 || !to.NextHop.Is4() || to.NextHop.IsUnspecified()) {
 		return errors.New("new physical path unconfirmed")
 	}
 	out, err := run(windowsServerRoutesScript(r.servers, r.original, r.current, to))
