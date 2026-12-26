@@ -114,11 +114,11 @@ pip install chimera-morph
 
 ## Verification and status
 
-![v1.0.5 release verification: 18/18 CI, qualification and release jobs and 13/13 module jobs passed](docs/media/chimera-v105-evidence.svg)
+![v1.0.6 release verification: 19/19 CI, qualification and release jobs and 13/13 module jobs passed](docs/media/chimera-v106-evidence.svg)
 
-Automated evidence for the previous release, the **v1.0.5 release commit** [`01e1171`](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/commit/01e1171de380e4c81a5935a53e89856a1be7af3f):
+Automated evidence for the **v1.0.6 release commit** [`babca6b`](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/commit/babca6bedf2ad7cf662fa4b72881c0d719d35c39):
 
-[CI](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/51862826501) **3/3** · [Qualification](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/51862824794) **14/14** · [Release packaging](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/51939382708) **1/1** · [Module workflow](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/51939386063) **13/13**
+[CI](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/51993290291) **3/3** · [Qualification](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/51993289029) **15/15** · [Release packaging](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/52004806336) **1/1** · [Module workflow](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/52004811973) **13/13**
 
 | Verified in automated testing | Outstanding validation |
 | :--- | :--- |
