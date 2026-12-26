@@ -79,7 +79,7 @@ jobs:
           - {arch: amd64, os: ubuntu-latest}
           - {arch: arm64, os: ubuntu-24.04-arm}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -99,6 +99,12 @@ jobs:
           sudo modprobe tun || test -c /dev/net/tun
       - name: Connect, block, recover and crash with leak capture
         run: sudo python3 -B tools/ci/e2e_linux.py server app evidence
+      - name: The server next to Docker, ufw, firewalld and busy ports
+        run: |
+          # Installed for its programs only; the host's own firewall stays off.
+          sudo apt-get install -y -qq ufw firewalld > /dev/null
+          sudo systemctl disable --now firewalld
+          sudo python3 -B tools/ci/firewalls_linux.py server app evidence/firewalls
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -130,7 +136,12 @@ jobs:
         run: |
           mkdir server
           tar -xzf packages/chimera-server-*-linux-${{ matrix.arch }}.tar.gz -C server --strip-components=1
-          sudo bash tools/ci/qualify-server-install.sh server
+          # The version people have now, to update it as they would.
+          old=1.0.5
+          curl -fsSL --retry 3 -o old.tar.gz "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-server-$old-linux-${{ matrix.arch }}.tar.gz"
+          mkdir older
+          tar -xzf old.tar.gz -C older --strip-components=1
+          sudo bash tools/ci/qualify-server-install.sh server older
 
   windows:
     name: Windows (${{ matrix.arch }})
@@ -163,6 +174,44 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: evidence-windows-${{ matrix.arch }}
+          path: evidence
+          if-no-files-found: warn
+
+  windows-live:
+    name: Windows VPN through a real server
+    needs: packages
+    # WSL 2 needs nested virtualisation, which only the AMD64 machines have.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: qualification-packages
+          path: packages
+      - name: Install Linux for the server
+        shell: powershell
+        run: |
+          $env:WSL_UTF8 = '1'
+          wsl.exe --version
+          wsl.exe --install Ubuntu-24.04 --no-launch
+          wsl.exe -d Ubuntu-24.04 -u root -- uname -a
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Browse through the tunnel while connections are cut
+        shell: powershell
+        run: |
+          $zip = Get-ChildItem packages -Filter 'chimera-*-windows-amd64.zip'
+          Expand-Archive $zip.FullName -DestinationPath unpacked
+          $package = (Get-ChildItem unpacked -Directory).FullName
+          $server = (Get-ChildItem packages -Filter 'chimera-server-*-linux-amd64.tar.gz').FullName
+          & tools/ci/qualify-windows-live.ps1 -Package $package -ServerPackage $server -Evidence evidence
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: evidence-windows-live
           path: evidence
           if-no-files-found: warn
 

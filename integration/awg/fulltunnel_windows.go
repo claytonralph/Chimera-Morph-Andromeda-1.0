@@ -119,6 +119,11 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 	if err != nil {
 		return nil, err
 	}
+	// The default router at this moment: the server is usually behind it.
+	router := physical
+	if r, ok := parseDefaultRoute(ipHelperTable(procGetIpForwardTable)); ok {
+		router.NextHop, router.Index = r.gateway, r.ifIndex
+	}
 	// One lookup per distinct address: the same server usually appears
 	// several times (direct UDP, QUIC and TLS ports), and each lookup starts
 	// PowerShell.
@@ -174,7 +179,7 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 	}()
 	owned := cleanup
 	followed := make(chan struct{})
-	serverRoutes := platform.NewWindowsServerRoutes(plan)
+	serverRoutes := platform.NewWindowsServerRoutes(plan, router)
 	go func() {
 		defer close(followed)
 		m.followWindowsNetwork(ctx, serverRoutes, undo)
@@ -219,6 +224,7 @@ func (m *Manager) followWindowsNetwork(ctx context.Context, routes *platform.Win
 			}
 			next.Alias = ifi.Name
 		}
+		next = routes.Target(next)
 		if next == routes.Current() {
 			seen = next
 			continue

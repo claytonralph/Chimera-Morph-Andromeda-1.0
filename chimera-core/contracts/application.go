@@ -64,6 +64,9 @@ type Status struct {
 	// Autopilot is the live transport choice of Chimera Autopilot (nil when
 	// the profile does not enable it).
 	Autopilot *AutopilotStatus `json:"autopilot,omitempty"`
+	// Internet: does the server pass this device's traffic on? checking, ok,
+	// blocked or no_dns; empty when the profile cannot be judged.
+	Internet string `json:"internet,omitempty"`
 }
 
 // ModuleStatus is one Chimera module's activation state.

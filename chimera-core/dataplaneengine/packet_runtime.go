@@ -62,6 +62,16 @@ func (t *PacketRuntime[K]) PeerCount() int {
 	return len(t.paddingPeers)
 }
 
+// Release forgets every peer once the backend has closed. A backend may hang
+// cleanup work on objects its peers own; while a peer is still listed here,
+// that work never runs and the whole closed session stays in memory.
+func (t *PacketRuntime[K]) Release() {
+	t.paddingMu.Lock()
+	clear(t.paddingPeers)
+	t.paddingMu.Unlock()
+	t.mobility.Release()
+}
+
 // The backend calls this for each actual outgoing non-keepalive packet
 // before AEAD sealing. State is separate for each configured peer.
 func (t *PacketRuntime[K]) SelectWirePadding(peer K, inner, framed, overhead, mtu, maximum int) int {

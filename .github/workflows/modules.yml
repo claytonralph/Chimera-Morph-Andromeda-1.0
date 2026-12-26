@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tests the public Go module and the Python package on Linux and Windows, and
-# publishes the Python package to PyPI when a tag such as python-v1.0.5 is
+# publishes the Python package to PyPI when a tag such as python-v1.0.6 is
 # pushed. PyPI trusts this workflow directly (Trusted Publishing), so no
 # password or token is stored anywhere. The Go module needs no upload: Go
 # fetches it from the tag sdk/vX.Y.Z on the go-sdk branch.

@@ -9,6 +9,10 @@
 #   sudo bash chimera-setup.sh add-address IP  tell the apps about another public IPv4
 #                                              address of this server, to hop to
 #   sudo bash chimera-setup.sh status          service, firewall and client summary
+#   sudo bash chimera-setup.sh check [--fix]   find out why something does not work;
+#                                              before an install: what would clash here
+#   sudo bash chimera-setup.sh update          install the server version next to this
+#                                              script and keep all keys and profiles
 #   sudo bash chimera-setup.sh enable-disguise [--domain NAME] [--site-dir DIR]
 #                                              turn the website disguise on for an
 #                                              earlier install and update its profiles
@@ -78,9 +82,15 @@
 #   --client NAME  --binary PATH  --no-firewall  --split-tunnel  --no-autopilot
 #   --domain NAME  --site-dir DIR  --no-disguise  --no-obfuscation
 #
+# Next to other software: ports that another program (or a Docker container,
+# such as Amnezia's) already uses are left to it, and Chimera takes others.
+# Firewalls that refuse forwarded traffic (ufw, Docker, firewalld) get an
+# exception for the tunnel only; nothing of theirs is changed.
+#
 # Only Chimera's own resources are created: /etc/chimera, the binary, the
-# chimera-server unit with a drop-in, and the nftables table "chimera_setup".
-# uninstall removes them again (configuration and keys only with --purge).
+# chimera-server unit with a drop-in, the nftables table "chimera_setup", and
+# firewall exceptions marked "chimera". uninstall removes exactly those again
+# (configuration and keys only with --purge).
 set -euo pipefail
 
 ROOT="${CHIMERA_ROOT:-}"            # test hook: install under a scratch root
@@ -92,6 +102,7 @@ SERVER_CONF="$CONFIG_DIR/server.conf"
 SETUP_ENV="$CONFIG_DIR/setup.env"
 OBFS_FILE="$CONFIG_DIR/obfuscation.conf"
 FIREWALL_NFT="$CONFIG_DIR/firewall.nft"
+FIREWALL_SH="$CONFIG_DIR/firewall.sh"
 BIN="$ROOT/usr/local/sbin/chimera-server"
 UNIT="$ROOT/etc/systemd/system/chimera-server.service"
 DROPIN_DIR="$ROOT/etc/systemd/system/chimera-server.service.d"
@@ -107,6 +118,9 @@ AUTOPILOT=1
 AP_QUIC_PORT=8443                   # UDP
 AP_HTTP3_PORT=443                   # UDP
 AP_TLS_PORT=443                     # TCP
+UFW_ADDED=""                        # rules this script added to ufw / firewalld
+FIREWALLD_ADDED=""
+FIREWALL_RECORD=0                   # 1: the two lists above are complete
 AUTOPILOT_DIR="$CONFIG_DIR/autopilot"
 DISGUISE=1
 OBFUSCATION=1
@@ -128,6 +142,10 @@ die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
 need_root() {
   [[ -n "$ROOT" || $EUID -eq 0 ]] || die "run as root: sudo bash $0 $*"
 }
+
+# live: this run may look at and change the machine itself (tests that install
+# under a scratch root may not, unless they ask for it).
+live() { [[ -z "$ROOT" || -n "${CHIMERA_LIVE:-}" ]]; }
 
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$ ]]; }
 valid_host() { [[ ${#1} -le 253 && "$1" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ && ! "$1" =~ ^[0-9.]+$ ]]; }
@@ -200,18 +218,98 @@ preflight() {
   say "ok: $(uname -sm), systemd, TUN, iproute2$fw"
 }
 
-# Spare ports already used by another local UDP service are skipped.
-usable_spare_ports() {
-  local p out=""
-  for p in $SPARE_PORTS; do
-    if command -v ss >/dev/null && [[ -n "$(ss -Hulpn "sport = :$p" 2>/dev/null)" ]]; then
-      say "  spare port $p is in use by another service; skipping it" >&2
-      continue
+# port_holder tcp|udp PORT: the program that has the port, or nothing. A
+# published Docker port can be a firewall redirect without any program.
+port_holder() {
+  local proto="$1" port="$2" name="" flags=-Hltnp
+  live || return 0
+  [[ "$proto" == udp ]] && flags=-Hlunp
+  if command -v ss >/dev/null; then
+    name="$(ss "$flags" "sport = :$port" 2>/dev/null || true)"
+    if [[ -n "$name" ]]; then
+      name="$(sed -n 's/.*users:(("\([^"]*\)".*/\1/p' <<<"$name" | sort -u | paste -sd, -)"
+      name="${name:-another program}"
     fi
-    out+="$p "
-  done
-  printf '%s' "${out% }"
+  fi
+  if [[ -z "$name" ]] && command -v iptables >/dev/null &&
+    grep -Eq -- "-p $proto .*--dport $port .*-j DNAT" <<<"$(iptables -w 5 -t nat -S 2>/dev/null)"; then
+    name=docker-proxy
+  fi
+  if [[ "$name" == docker-proxy ]]; then
+    name="Docker"
+    if command -v docker >/dev/null; then
+      local c
+      c="$(timeout 10 docker ps --filter "publish=$port/$proto" --format '{{.Names}}' 2>/dev/null | paste -sd, - || true)"
+      [[ -n "$c" ]] && name="Docker container $c"
+    fi
+  fi
+  printf '%s' "$name"
 }
+
+# free_port tcp|udp TAKEN CANDIDATE...: the first port nobody has and that is
+# not in TAKEN; a random one when they are all in use.
+free_port() {
+  local proto="$1" taken=" $2 " p
+  shift 2
+  for p in "$@" $(for _ in 1 2 3 4 5 6 7 8; do rand_between 10000 32000; printf ' '; done); do
+    [[ "$taken" == *" $p "* || -n "$(port_holder "$proto" "$p")" ]] || { printf '%s' "$p"; return; }
+  done
+  die "no free $proto port found"
+}
+
+# choose_ports: leaves ports that are in use to whoever has them.
+choose_ports() {
+  local h p spares="" port_given="$1"
+  h="$(port_holder udp "$PORT")"
+  if [[ -n "$h" ]]; then
+    (( ! port_given )) || die "UDP port $PORT is used by $h; choose another --port"
+    p="$(free_port udp "$SPARE_PORTS $AP_QUIC_PORT $AP_HTTP3_PORT")"
+    say "UDP $PORT is used by $h. Leaving it alone; Chimera uses UDP $p."
+    PORT="$p"
+  fi
+  for p in $SPARE_PORTS; do
+    [[ "$p" != "$PORT" ]] || continue
+    h="$(port_holder udp "$p")"
+    if [[ -n "$h" ]]; then say "Spare port UDP $p is used by $h. Leaving it alone."; else spares+="$p "; fi
+  done
+  SPARE_PORTS="${spares% }"
+  (( AUTOPILOT )) || return 0
+  h="$(port_holder udp "$AP_HTTP3_PORT")"
+  if [[ -n "$h" ]]; then
+    p="$(free_port udp "$PORT $SPARE_PORTS $AP_QUIC_PORT" 2053 2083 2087 2096)"
+    say "UDP $AP_HTTP3_PORT is used by $h. Leaving it alone; HTTP/3 uses UDP $p."
+    AP_HTTP3_PORT="$p"
+  fi
+  h="$(port_holder udp "$AP_QUIC_PORT")"
+  if [[ -n "$h" ]]; then
+    p="$(free_port udp "$PORT $SPARE_PORTS $AP_HTTP3_PORT" 2087 2096 2053 2083)"
+    say "UDP $AP_QUIC_PORT is used by $h. Leaving it alone; QUIC uses UDP $p."
+    AP_QUIC_PORT="$p"
+  fi
+  h="$(port_holder tcp "$AP_TLS_PORT")"
+  if [[ -n "$h" ]]; then
+    p="$(free_port tcp "" 8443 2053 2083 2087 2096)"
+    say "TCP $AP_TLS_PORT is used by $h. Leaving it alone; the TLS transport uses TCP $p."
+    say "  That gets through most networks, but strict ones may only allow port 443."
+    AP_TLS_PORT="$p"
+  fi
+}
+
+# neighbours: other software here that matters to a VPN server.
+neighbours() {
+  live || return 0
+  local c vpn
+  if ip link show docker0 >/dev/null 2>&1 || { command -v docker >/dev/null && timeout 10 docker info >/dev/null 2>&1; }; then
+    c="$(timeout 10 docker ps --format '{{.Names}}' 2>/dev/null | paste -sd' ' - || true)"
+    say "Docker is running here${c:+ (containers: $c)}. It keeps working as before."
+  fi
+  vpn="$(ip -br link show 2>/dev/null | awk '$1 ~ /^(wg|awg|amn|tun|tap)[0-9]/ {print $1}' | paste -sd' ' - || true)"
+  [[ -z "$vpn" ]] || say "Another VPN seems to run here ($vpn). It keeps working as before."
+  if ufw_active; then say "The ufw firewall is on. Chimera's ports and tunnel get an exception."; fi
+  if firewalld_active; then say "The firewalld firewall is on. Chimera's ports and tunnel get an exception."; fi
+}
+ufw_active() { command -v ufw >/dev/null && [[ "$(LC_ALL=C ufw status 2>/dev/null)" == *'Status: active'* ]]; }
+firewalld_active() { command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; }
 
 # ---------------------------------------------------------------- binary
 find_binary() {
@@ -298,6 +396,8 @@ detect_addresses() {
     say "internet gateway for devices: via $EGRESS (full tunnel, VPN DNS on $TUNNEL_DNS)"
   fi
 }
+
+site_url() { printf "https://%s%s/" "${DOMAIN:-$ENDPOINT}" "$([[ "$AP_TLS_PORT" == 443 ]] || printf ":%s" "$AP_TLS_PORT")"; }
 
 host_port() {  # host_port HOST PORT -> HOST:PORT with IPv6 brackets
   if [[ "$1" == *:* ]]; then printf '[%s]:%s' "$1" "$2"; else printf '%s:%s' "$1" "$2"; fi
@@ -494,18 +594,24 @@ without_autopilot_block() {
 
 # ---------------------------------------------------------------- firewall
 write_firewall() {  # SPARES
-  local spares="$1" ports="$PORT" p
+  local spares="$1" ports="$PORT" p open4 open6
   for p in $spares; do ports+=", $p"; done
   {
     printf '# Chimera setup firewall: opens the tunnel ports and redirects spare ports.\n'
     printf '# Loaded by chimera-server.service (drop-in); removed when it stops.\n'
     printf 'add table inet %s\ndelete table inet %s\n' "$TABLE" "$TABLE"
     printf 'table inet %s {\n' "$TABLE"
+    # What arrived from outside: "check" tells from it whether a firewall in
+    # front of this server lets the ports through.
+    printf '\tcounter udp_in { }\n\tcounter tls_in { }\n'
     printf '\tchain input {\n\t\ttype filter hook input priority -10; policy accept;\n'
     if (( AUTOPILOT )); then
+      printf '\t\tiifname != "lo" udp dport { %s, %s, %s } counter name udp_in\n' "$PORT" "$AP_QUIC_PORT" "$AP_HTTP3_PORT"
+      printf '\t\tiifname != "lo" tcp dport %s ct state new counter name tls_in\n' "$AP_TLS_PORT"
       printf '\t\tudp dport { %s, %s, %s } accept\n' "$ports" "$AP_QUIC_PORT" "$AP_HTTP3_PORT"
       printf '\t\ttcp dport %s accept\n\t}\n' "$AP_TLS_PORT"
     else
+      printf '\t\tiifname != "lo" udp dport %s counter name udp_in\n' "$PORT"
       printf '\t\tudp dport { %s } accept\n\t}\n' "$ports"
     fi
     if [[ -n "$spares" ]]; then
@@ -515,25 +621,123 @@ write_firewall() {  # SPARES
     printf '}\n'
   } > "$FIREWALL_NFT"
   chmod 0644 "$FIREWALL_NFT"
+
+  # The table above cannot overrule another firewall: a packet has to be
+  # accepted by all of them. ufw and Docker refuse forwarded traffic by
+  # default, and some providers' images refuse new ports, all through
+  # iptables; so the same exceptions go in front there.
+  open4="udp $PORT"; (( AUTOPILOT )) && open4+=" udp $AP_QUIC_PORT udp $AP_HTTP3_PORT tcp $AP_TLS_PORT"
+  open6="$open4"
+  {
+    printf '#!/bin/bash\n# Written by chimera-setup.sh. Lets the Chimera tunnel through firewalls that\n'
+    printf '# use iptables (ufw, Docker). usage: firewall.sh up|down\n'
+    printf 'PORTS=(%s)\nFULL_TUNNEL=%q\nEGRESS=%q\nSERVER=%q\nPQ_PORT=%q\n' "$open6" "$FULL_TUNNEL" "$EGRESS" "$TUNNEL_DNS" "$PQ_PORT"
+    cat <<'RULES'
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+note=(-m comment --comment chimera)
+apply() {  # TOOL CHAIN RULE...
+  local tool="$1" chain="$2"; shift 2
+  while "$tool" -w 5 -D "$chain" "$@" "${note[@]}" -j ACCEPT 2>/dev/null; do :; done
+  [[ "$mode" == down ]] || "$tool" -w 5 -I "$chain" 1 "$@" "${note[@]}" -j ACCEPT
+}
+all() {
+  local tool="$1" i
+  for (( i = 0; i < ${#PORTS[@]}; i += 2 )); do apply "$tool" INPUT -p "${PORTS[i]}" --dport "${PORTS[i+1]}"; done
+  [[ "$tool" == iptables* ]] || return 0
+  # What the tunnel itself needs. Chimera's own table still decides which of
+  # the server's services and addresses a device may reach.
+  apply "$tool" INPUT -i chimera0 -d "$SERVER" -p udp --dport "$PQ_PORT"
+  if [[ "$FULL_TUNNEL" == 1 ]]; then
+    apply "$tool" INPUT -i chimera0 -d "$SERVER"
+    apply "$tool" FORWARD -i "$EGRESS" -o chimera0 -m conntrack --ctstate ESTABLISHED,RELATED
+    apply "$tool" FORWARD -i chimera0 -o "$EGRESS"
+  fi
+}
+mode="${1:-up}"
+result=0
+for tool in iptables ip6tables; do
+  command -v "$tool" >/dev/null || continue
+  all "$tool" || result=1
+  # A machine can use both generations of iptables at once.
+  if [[ -s /proc/net/ip_tables_names && "$("$tool" --version 2>/dev/null)" == *nf_tables* ]] && command -v "$tool-legacy" >/dev/null; then
+    all "$tool-legacy" || result=1
+  fi
+done
+exit "$result"
+RULES
+  } > "$FIREWALL_SH"
+  chmod 0755 "$FIREWALL_SH"
   if [[ -z "$ROOT" ]]; then
     "$NFT" -c -f "$FIREWALL_NFT" || die "the generated firewall rules were rejected by nft"
   fi
 }
 
-autopilot_udp_ports() { if (( AUTOPILOT )); then printf '%s %s' "$AP_QUIC_PORT" "$AP_HTTP3_PORT"; fi; }
-
-open_host_firewalls() {  # ufw / firewalld front-ends, when active
+# all_ports SPARES: every port devices use, as ufw and firewalld write them.
+all_ports() {
   local p
-  if command -v ufw >/dev/null && [[ "$(ufw status 2>/dev/null)" == *'Status: active'* ]]; then
-    for p in $PORT $1 $(autopilot_udp_ports); do ufw allow "$p/udp" comment chimera >/dev/null; done
-    (( AUTOPILOT )) && ufw allow "$AP_TLS_PORT/tcp" comment chimera >/dev/null
-    say "  ufw: allowed UDP $PORT $1 $(autopilot_udp_ports)$( (( AUTOPILOT )) && echo " and TCP $AP_TLS_PORT")"
+  for p in $PORT $1; do printf '%s/udp ' "$p"; done
+  (( ! AUTOPILOT )) || printf '%s/udp %s/udp %s/tcp' "$AP_QUIC_PORT" "$AP_HTTP3_PORT" "$AP_TLS_PORT"
+}
+
+# Rules for the ufw / firewalld front-ends, when active. Rules that were
+# already there stay the administrator's: they are not added again, and so
+# uninstall does not remove them.
+open_host_firewalls() {
+  local p existing
+  FIREWALL_RECORD=1
+  if ufw_active; then
+    existing="$(LC_ALL=C ufw show added 2>/dev/null || true)"
+    for p in $(all_ports "$1"); do
+      if grep -Eq "^ufw [a-z]+ (in )?$p( |\$)" <<<"$existing"; then continue; fi
+      if ufw allow "$p" comment chimera >/dev/null; then UFW_ADDED+="$p "; fi
+    done
+    say "  ufw: opened ${UFW_ADDED:-nothing new}"
   fi
-  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-    for p in $PORT $1 $(autopilot_udp_ports); do firewall-cmd -q --permanent --add-port="$p/udp"; done
-    (( AUTOPILOT )) && firewall-cmd -q --permanent --add-port="$AP_TLS_PORT/tcp"
+  if firewalld_active; then
+    for p in $(all_ports "$1"); do
+      if firewall-cmd -q --permanent --query-port="$p"; then continue; fi
+      if firewall-cmd -q --permanent --add-port="$p"; then FIREWALLD_ADDED+="$p "; fi
+    done
+    # The tunnel needs forwarding and the VPN DNS. Chimera's own table limits
+    # what devices can reach.
+    if (( FULL_TUNNEL )); then firewall-cmd -q --permanent --zone=trusted --add-interface=chimera0; fi
     firewall-cmd -q --reload
-    say "  firewalld: allowed UDP $PORT $1 $(autopilot_udp_ports)$( (( AUTOPILOT )) && echo " and TCP $AP_TLS_PORT")"
+    say "  firewalld: opened ${FIREWALLD_ADDED:-nothing new} and trusted the tunnel"
+  fi
+}
+
+# adopt_old_rules: rules that versions before 1.0.6 added without keeping a
+# list. In ufw they carry a comment, but those versions also put it on a rule
+# that was already there; in firewalld nothing marks them. So TCP 443, which an
+# administrator may well have opened before, stays open.
+adopt_old_rules() {
+  local p kept=""
+  if command -v ufw >/dev/null; then
+    UFW_ADDED="$(LC_ALL=C ufw show added 2>/dev/null | sed -n "s/^ufw allow \([0-9]*\/[a-z]*\) comment 'chimera'$/\1/p" | paste -sd' ' - || true)"
+    [[ -z "$UFW_ADDED" ]] || UFW_ADDED+=" "
+    if [[ " $UFW_ADDED" == *" 443/tcp "* ]]; then
+      kept=1 UFW_ADDED="${UFW_ADDED//443\/tcp /}"
+    fi
+  fi
+  if firewalld_active; then
+    for p in $(all_ports "$SPARES"); do
+      if [[ "$p" == 443/tcp ]]; then kept=1
+      elif firewall-cmd -q --permanent --query-port="$p"; then FIREWALLD_ADDED+="$p "; fi
+    done
+  fi
+  [[ -z "$kept" ]] || say "443/tcp may have been open in the firewall before Chimera, so uninstall leaves it open."
+}
+
+close_host_firewalls() {
+  local p
+  (( FIREWALL_RECORD )) || adopt_old_rules
+  if command -v ufw >/dev/null; then
+    for p in $UFW_ADDED; do ufw delete allow "$p" >/dev/null 2>&1 || true; done
+  fi
+  if firewalld_active; then
+    for p in $FIREWALLD_ADDED; do firewall-cmd -q --permanent --remove-port="$p" || true; done
+    firewall-cmd -q --permanent --zone=trusted --remove-interface=chimera0 || true
+    firewall-cmd -q --reload || true
   fi
 }
 
@@ -549,6 +753,8 @@ write_unit() {
     printf '# Written by chimera-setup.sh\n[Service]\n'
     if (( FIREWALL )); then
       printf 'ExecStartPre=+%s -f /etc/chimera/firewall.nft\n' "$(command -v "$NFT" || echo /usr/sbin/nft)"
+      printf 'ExecStartPre=+-/bin/bash /etc/chimera/firewall.sh up\n'
+      printf 'ExecStopPost=+-/bin/bash /etc/chimera/firewall.sh down\n'
       printf 'ExecStopPost=+-%s delete table inet %s\n' "$(command -v "$NFT" || echo /usr/sbin/nft)" "$TABLE"
     fi
     if (( FULL_TUNNEL )); then
@@ -606,10 +812,10 @@ check_tls_port() {
 # ---------------------------------------------------------------- commands
 cmd_install() {
   need_root "$@"
-  local spares_given=0 address
+  local spares_given=0 port_given=0 address
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --port) PORT="$2"; shift 2;;
+      --port) PORT="$2"; port_given=1; shift 2;;
       --spare-ports) SPARE_PORTS="$2"; spares_given=1; shift 2;;
       --extra-addresses) EXTRA_ADDRESSES="$2"; shift 2;;
       --endpoint) ENDPOINT="$2"; shift 2;;
@@ -639,7 +845,9 @@ cmd_install() {
     AUTOPILOT=0
   fi
   local spares="" keys cpriv cpub cpsk out spub pool
-  (( FIREWALL )) && spares="$(usable_spare_ports)"
+  neighbours
+  choose_ports "$port_given"
+  (( FIREWALL )) && spares="$SPARE_PORTS"
   STAGE="$(mktemp -d)"
   trap 'rm -rf -- "$STAGE"' EXIT
   local stage="$STAGE"
@@ -684,15 +892,14 @@ cmd_install() {
   install -m 0600 "$stage/server.conf" "$SERVER_CONF"
   pool="$(endpoint_pool "$spares")"
   write_client_profile "$CLIENT" "$cpriv" "$SUBNET_PREFIX.2" "$spub" "$pool" "$cpsk" 1 "$aplines"
-  (umask 077; : > "$SETUP_ENV")
-  printf 'ENDPOINT=%q\nPORT=%q\nSPARES=%q\nPUBLIC_V4=%q\nPUBLIC_V6=%q\nSERVER_PUBLIC_KEY=%q\nFIREWALL=%q\nFULL_TUNNEL=%q\nEGRESS=%q\nAUTOPILOT=%q\nSITE_DIR=%q\nEXTRA_ADDRESSES=%q\n' \
-    "$ENDPOINT" "$PORT" "$spares" "$PUBLIC_V4" "$PUBLIC_V6" "$spub" "$FIREWALL" "$FULL_TUNNEL" "$EGRESS" "$AUTOPILOT" "$SITE_DIR" "$EXTRA_ADDRESSES" > "$SETUP_ENV"
+  SPARES="$spares" SERVER_PUBLIC_KEY="$spub"
+  save_setup
   say "server key: $spub"
 
   if (( FIREWALL )); then
     step "Opening UDP $PORT${spares:+ and spare ports $spares}$( (( AUTOPILOT )) && echo ", Autopilot UDP $AP_QUIC_PORT $AP_HTTP3_PORT and TCP $AP_TLS_PORT")"
     write_firewall "$spares"
-    [[ -z "$ROOT" ]] && open_host_firewalls "$spares"
+    if live; then open_host_firewalls "$spares"; save_setup; fi
   fi
   write_unit
   start_service
@@ -702,13 +909,28 @@ cmd_install() {
 
 Done. On your computer: open Chimera, go to Servers, add this profile, press ON.
 $(if (( FULL_TUNNEL )); then echo "All internet traffic and DNS will go through this server; if the tunnel drops,"; echo "the app's kill switch blocks traffic instead of leaking it."; fi)
-$(if (( AUTOPILOT )); then echo "Autopilot is on: where plain VPN traffic is blocked, the app moves to QUIC,"; echo "HTTP/3 or padded TLS on port 443 by itself, and remembers it for that network."; fi)
-$(if (( AUTOPILOT && DISGUISE )); then echo "To anyone else, ports 443 and 8443 are an ordinary website: https://${DOMAIN:-$ENDPOINT}/"; echo "(its pages are in $SITE_DIR; replace them with your own if you like)."; fi)
+$(if (( AUTOPILOT )); then echo "Autopilot is on: where plain VPN traffic is blocked, the app moves to QUIC,"; echo "HTTP/3 or padded TLS on port $AP_TLS_PORT by itself, and remembers it for that network."; fi)
+$(if (( AUTOPILOT && DISGUISE )); then echo "To anyone else, those ports are an ordinary website: $(site_url)"; echo "(its pages are in $SITE_DIR; replace them with your own if you like)."; fi)
 $(if (( OBFUSCATION )); then echo "AmneziaWG obfuscation is on: the direct UDP traffic does not look like WireGuard."; fi)
 Add more devices with:  sudo bash $0 add-client laptop
 If your provider has its own firewall (security groups / cloud firewall),
 allow UDP $PORT${spares:+ and $spares}$( (( AUTOPILOT )) && echo ", UDP $AP_QUIC_PORT, UDP $AP_HTTP3_PORT and TCP $AP_TLS_PORT") there too.
 EOF
+}
+
+# save_setup: what later commands need to know about this install.
+save_setup() {
+  local v
+  (umask 077; for v in ENDPOINT PORT SPARES PUBLIC_V4 PUBLIC_V6 SERVER_PUBLIC_KEY FIREWALL FULL_TUNNEL EGRESS AUTOPILOT SITE_DIR EXTRA_ADDRESSES \
+    AP_QUIC_PORT AP_HTTP3_PORT AP_TLS_PORT UFW_ADDED FIREWALLD_ADDED FIREWALL_RECORD; do printf '%s=%q\n' "$v" "${!v-}"; done > "$SETUP_ENV.next")
+  mv "$SETUP_ENV.next" "$SETUP_ENV"
+}
+
+load_setup() {
+  [[ -f "$SERVER_CONF" && -f "$SETUP_ENV" ]] || die "Chimera is not installed by this script here"
+  # shellcheck disable=SC1090
+  source "$SETUP_ENV"
+  SPARES="${SPARES-}" FULL_TUNNEL="${FULL_TUNNEL:-0}" AUTOPILOT="${AUTOPILOT:-0}" SITE_DIR="${SITE_DIR:-$CONFIG_DIR/site}"
 }
 
 next_client_address() {
@@ -867,7 +1089,7 @@ cmd_enable_disguise() {
       die "restart failed; the previous server configuration was restored (device profiles were already updated: run enable-disguise again after fixing the cause)"
     fi
   fi
-  say "To anyone else, ports 443 and 8443 are now an ordinary website: https://${DOMAIN:-$ENDPOINT}/"
+  say "To anyone else, the Autopilot ports are now an ordinary website: $(site_url)"
   say "Import each device's updated profile into the app again: sudo bash $0 show-client NAME"
 }
 
@@ -931,27 +1153,201 @@ cmd_status() {
   say "Clients:      ${names:-none}"
 }
 
+# ---- check
+problems=0
+good() { say "  ok       $*"; }
+note() { say "  note     $*"; }
+bad()  { problems=$((problems + 1)); say "  PROBLEM  $1"; shift; for l in "$@"; do say "           $l"; done; }
+
+# forwarding_blockers: firewalls that refuse the devices' internet traffic.
+forwarding_blockers() {
+  local rules tool
+  for tool in iptables iptables-legacy; do
+    command -v "$tool" >/dev/null || continue
+    [[ "$tool" == iptables || -s /proc/net/ip_tables_names ]] || continue
+    rules="$("$tool" -w 5 -S FORWARD 2>/dev/null || true)"
+    if grep -Eq -- '^-P FORWARD DROP|-j (DROP|REJECT|ufw-)' <<<"$rules" && ! grep -q -- '-i chimera0 .*-j ACCEPT' <<<"$rules"; then
+      printf '%s\n' "$tool (ufw, Docker or your own rules)"
+    fi
+  done
+  if firewalld_active && ! firewall-cmd -q --zone=trusted --query-interface=chimera0; then printf 'firewalld\n'; fi
+  # Other nftables tables that drop by default and have no word on the tunnel.
+  "$NFT" list ruleset 2>/dev/null | awk '
+    /^table / { t = $2 " " $3; own = (t ~ /chimera_/ || t == "ip filter" || t == "ip6 filter" || $2 == "ip6" || t == "inet firewalld") }
+    /^\tchain / { if (block && !word) print name; block = 0; word = 0; name = "nftables table " t ", chain " $2 }
+    /hook forward/ && /policy drop/ && !own { block = 1 }
+    /chimera0/ { word = 1 }
+    END { if (block && !word) print name }' || true
+}
+
+# internet_ok: can this server itself open a connection to the internet?
+internet_ok() {
+  local a
+  for a in ${CHIMERA_INTERNET_TEST:-1.1.1.1/443 8.8.8.8/443 9.9.9.9/443}; do
+    timeout 5 bash -c "exec 3<>/dev/tcp/$a" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+check_before_install() {
+  local h p
+  step "Checking this server for a Chimera install (nothing is changed)"
+  case "$(uname -m)" in x86_64|amd64|aarch64|arm64) good "processor: $(uname -m)";; *) bad "Chimera does not run on this processor: $(uname -m)";; esac
+  if [[ -d /run/systemd/system ]]; then good "systemd"; else bad "this system does not run systemd, which Chimera needs"; fi
+  if [[ -c /dev/net/tun ]]; then good "TUN"; else bad "TUN is off" "Turn on TUN/TAP for this VPS in your provider's control panel."; fi
+  if command -v "$NFT" >/dev/null; then good "nftables"; elif command -v apt-get >/dev/null || command -v dnf >/dev/null; then note "nftables is missing; the install adds it"; else bad "nftables is missing" "Install it with this system's package manager."; fi
+  if internet_ok; then good "this server reaches the internet"; else bad "this server cannot reach the internet itself"; fi
+  for p in "udp $PORT" "udp 4500" "udp 3478" "udp $AP_QUIC_PORT" "udp $AP_HTTP3_PORT" "tcp $AP_TLS_PORT"; do
+    # shellcheck disable=SC2086
+    h="$(port_holder $p)"
+    if [[ -n "$h" ]]; then note "${p^^} is used by $h. It keeps it; Chimera would use another port."; fi
+  done
+  h="$(neighbours)"
+  if [[ -n "$h" ]]; then while IFS= read -r p; do note "$p"; done <<<"$h"; fi
+  say ""
+  if (( problems )); then say "$problems problem(s) to solve before installing."; return 1; fi
+  say "Ready. Install with: sudo bash $0"
+}
+
+check_installed() {
+  local h p v4 blockers udp tls ports
+  step "Checking the Chimera server"
+  if [[ "$("$SYSTEMCTL" is-active chimera-server.service 2>/dev/null || true)" == active ]] || [[ -n "$ROOT" ]]; then good "the service is running"; else
+    bad "the service is not running" "Last message: $(journalctl -u chimera-server -n 1 --no-pager -o cat 2>/dev/null | cut -c1-160)" "Try: sudo systemctl restart chimera-server"
+  fi
+  if ip link show chimera0 >/dev/null 2>&1; then good "the tunnel is up"; else bad "the tunnel interface chimera0 is missing"; fi
+
+  if command -v ss >/dev/null; then
+    udp="$(ss -Hlunp 2>/dev/null | grep '"chimera-server"' || true)"
+    tls="$(ss -Hltnp 2>/dev/null | grep '"chimera-server"' || true)"
+    ports="$PORT"; (( AUTOPILOT )) && ports+=" $AP_QUIC_PORT $AP_HTTP3_PORT"
+    for p in $ports; do
+      if grep -q ":$p " <<<"$udp"; then good "UDP $p answers"; else
+        h="$(port_holder udp "$p")"
+        bad "Chimera does not have UDP port $p${h:+; $h has it}" "Stop that program, then: sudo systemctl restart chimera-server"
+      fi
+    done
+    if (( AUTOPILOT )); then
+      if grep -q ":$AP_TLS_PORT " <<<"$tls"; then good "TCP $AP_TLS_PORT answers"; else
+        h="$(port_holder tcp "$AP_TLS_PORT")"; bad "Chimera does not have TCP port $AP_TLS_PORT${h:+; $h has it}" "The VPN works, but not on networks that block UDP." "Stop that program, then: sudo systemctl restart chimera-server"; fi
+    fi
+  fi
+
+  if internet_ok; then good "this server reaches the internet"; else bad "this server cannot reach the internet itself" "Ask your provider, or check its network settings."; fi
+  if timeout 10 getent ahostsv4 "${CHIMERA_NAME_TEST:-one.one.one.one}" >/dev/null 2>&1; then good "this server finds names (DNS)"; else bad "this server cannot look up names (DNS)" "Devices use this server's DNS, so websites do not open. Check /etc/resolv.conf."; fi
+
+  if (( FULL_TUNNEL )); then
+    if [[ "$(cat /proc/sys/net/ipv4/ip_forward)" == 1 ]]; then good "forwarding is on"; else bad "forwarding is off, so devices get no internet" "Fix: sudo bash $0 check --fix"; fi
+    if "$NFT" list table inet chimera_ordinary_gateway >/dev/null 2>&1; then good "the devices' internet gateway is on"; else bad "the devices' internet gateway is off" "Try: sudo systemctl restart chimera-server"; fi
+    blockers="$(forwarding_blockers)"
+    if [[ -z "$blockers" ]]; then good "no other firewall stops the devices' traffic"; else
+      while IFS= read -r h; do
+        case "$h" in
+          nftables*) bad "a firewall stops the devices' internet traffic: $h" "That one is yours to change. Add these two rules at its start:" "  iifname \"chimera0\" oifname \"$EGRESS\" accept" "  iifname \"$EGRESS\" oifname \"chimera0\" ct state established,related accept";;
+          *) bad "a firewall stops the devices' internet traffic: $h" "Fix: sudo bash $0 check --fix";;
+        esac
+      done <<<"$blockers"
+    fi
+  fi
+
+  if [[ "$ENDPOINT" =~ ^[0-9.]+$ && -n "$PUBLIC_V4" ]]; then
+    v4="$( { ip -4 route get 1.1.1.1 2>/dev/null || true; } | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
+    if is_public_v4 "$v4" && [[ "$v4" != "$ENDPOINT" ]] && [[ "$(ip -4 -o addr show 2>/dev/null)" != *" $ENDPOINT/"* ]]; then
+      bad "this server's address is now $v4, but the profiles say $ENDPOINT" "Devices cannot find it. Set it up again: uninstall --purge, then install."
+    fi
+  fi
+
+  if (( FIREWALL )); then
+    if "$NFT" list table inet "$TABLE" >/dev/null 2>&1; then
+      udp="$("$NFT" list counter inet "$TABLE" udp_in 2>/dev/null | sed -n 's/.*packets \([0-9]*\) .*/\1/p')"
+      tls="$("$NFT" list counter inet "$TABLE" tls_in 2>/dev/null | sed -n 's/.*packets \([0-9]*\) .*/\1/p')"
+      if [[ -z "$udp" ]]; then note "this install does not count traffic yet: sudo bash $0 check --fix"
+      elif (( udp > 0 )); then good "traffic from outside arrives (UDP: $udp packets, TCP: ${tls:-0} connections)"
+      else
+        note "no UDP packet from outside has arrived since the service started${tls:+ (TCP: $tls connections)}."
+        say  "           Press ON in the app and run this check again. If it stays at zero, your"
+        say  "           provider's firewall blocks it. Open these ports in its control panel:"
+        say  "             $(all_ports "$SPARES")"
+      fi
+    else bad "Chimera's firewall rules are not loaded" "Fix: sudo bash $0 check --fix"; fi
+  fi
+
+  say ""
+  if (( problems )); then say "$problems problem(s) found."; return 1; fi
+  say "Everything on this server looks right."
+}
+
+cmd_check() {
+  need_root "$@"
+  local fix=0
+  case "${1:-}" in "") ;; --fix) fix=1;; *) die "usage: $0 check [--fix]";; esac
+  if [[ ! -f "$SETUP_ENV" || ! -f "$BIN" ]]; then
+    (( ! fix )) || die "Chimera is not installed here yet"
+    check_before_install; return
+  fi
+  load_setup
+  if (( fix )); then
+    step "Renewing the service and firewall settings (keys and profiles stay)"
+    refresh_system
+  fi
+  check_installed
+}
+
+# refresh_system: writes everything but keys and profiles again.
+refresh_system() {
+  if (( FIREWALL )); then
+    write_firewall "$SPARES"
+    if live; then
+      (( FIREWALL_RECORD )) || adopt_old_rules
+      open_host_firewalls "$SPARES"
+    fi
+    save_setup
+  fi
+  write_unit
+  [[ -n "$ROOT" ]] || {
+    "$SYSTEMCTL" daemon-reload
+    "$SYSTEMCTL" enable chimera-server.service >/dev/null 2>&1 || true
+    "$SYSTEMCTL" restart chimera-server.service
+    sleep 2
+  }
+}
+
+# update: another server version under the same keys and profiles.
+cmd_update() {
+  need_root "$@"
+  while [[ $# -gt 0 ]]; do case "$1" in --binary) BINARY="$2"; shift 2;; *) die "usage: $0 update [--binary PATH]";; esac; done
+  load_setup
+  STAGE="$(mktemp -d)"
+  trap 'rm -rf -- "$STAGE"' EXIT
+  find_binary "$STAGE"
+  "$STAGE/chimera-server" --config "$SERVER_CONF" --check >/dev/null || die "the new version does not accept this server's configuration; nothing was changed"
+  step "Updating $("$BIN" version 2>/dev/null || echo "Chimera server") to $("$STAGE/chimera-server" version 2>/dev/null || echo "the new version")"
+  cp -p "$BIN" "$STAGE/previous"
+  install -m 0755 "$STAGE/chimera-server" "$BIN.next" && mv "$BIN.next" "$BIN"
+  if ! refresh_system || { [[ -z "$ROOT" ]] && ! "$SYSTEMCTL" is-active --quiet chimera-server.service; }; then
+    install -m 0755 "$STAGE/previous" "$BIN.next" && mv "$BIN.next" "$BIN"
+    [[ -n "$ROOT" ]] || "$SYSTEMCTL" restart chimera-server.service || true
+    die "the new version did not start; the previous one was put back. See: journalctl -u chimera-server -n 50"
+  fi
+  say "Updated. Devices keep their profiles and reconnect by themselves."
+  if [[ -z "$ROOT" ]]; then check_installed || true; fi
+}
+
 cmd_uninstall() {
   need_root "$@"
   local purge=0
   [[ "${1:-}" == --purge ]] && purge=1
   step "Removing Chimera"
   "$SYSTEMCTL" disable --now chimera-server.service >/dev/null 2>&1 || true
-  if [[ -z "$ROOT" ]] && command -v "$NFT" >/dev/null; then "$NFT" delete table inet "$TABLE" 2>/dev/null || true; fi
-  if [[ -f "$SETUP_ENV" && -z "$ROOT" ]]; then
+  if live && command -v "$NFT" >/dev/null; then "$NFT" delete table inet "$TABLE" 2>/dev/null || true; fi
+  if live && [[ -f "$FIREWALL_SH" ]]; then bash "$FIREWALL_SH" down || true; fi
+  if live && [[ -f "$SETUP_ENV" ]]; then
     # shellcheck disable=SC1090
     source "$SETUP_ENV"
-    local p
-    AUTOPILOT="${AUTOPILOT:-0}"
-    if command -v ufw >/dev/null; then
-      for p in $PORT $SPARES $(autopilot_udp_ports); do ufw delete allow "$p/udp" >/dev/null 2>&1 || true; done
-      if (( AUTOPILOT )); then ufw delete allow "$AP_TLS_PORT/tcp" >/dev/null 2>&1 || true; fi
-    fi
-    if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-      for p in $PORT $SPARES $(autopilot_udp_ports); do firewall-cmd -q --permanent --remove-port="$p/udp" || true; done
-      if (( AUTOPILOT )); then firewall-cmd -q --permanent --remove-port="$AP_TLS_PORT/tcp" || true; fi
-      firewall-cmd -q --reload || true
-    fi
+    AUTOPILOT="${AUTOPILOT:-0}" SPARES="${SPARES-}"
+    close_host_firewalls
+    UFW_ADDED="" FIREWALLD_ADDED="" FIREWALL_RECORD=1
+    save_setup
   fi
   rm -f "$DROPIN" "$UNIT" "$BIN"
   rmdir "$DROPIN_DIR" 2>/dev/null || true
@@ -960,21 +1356,23 @@ cmd_uninstall() {
     rm -rf -- "$CONFIG_DIR"
     say "Removed the service, binary, firewall rules, configuration and all keys."
   else
-    rm -f "$FIREWALL_NFT"
+    rm -f "$FIREWALL_NFT" "$FIREWALL_SH"
     say "Removed the service, binary and firewall rules. Keys and profiles kept in $CONFIG_DIR (use --purge to delete)."
   fi
 }
 
 case "${1:-install}" in
   install) shift || true; cmd_install "$@";;
-  -h|--help|help) sed -n '3,32p' "$0" | sed 's/^# \{0,1\}//';;
+  -h|--help|help) sed -n '3,36p' "$0" | sed 's/^# \{0,1\}//';;
   --*) cmd_install "$@";;
   add-client) shift; cmd_add_client "$@";;
   add-address) shift; cmd_add_address "$@";;
   show-client) shift; cmd_show_client "$@";;
   status) shift; cmd_status "$@";;
+  check) shift; cmd_check "$@";;
+  update) shift; cmd_update "$@";;
   enable-disguise) shift; cmd_enable_disguise "$@";;
   enable-obfuscation) shift; cmd_enable_obfuscation "$@";;
   uninstall) shift; cmd_uninstall "$@";;
-  *) die "unknown command $1 (install, add-client, add-address, show-client, status, enable-disguise, enable-obfuscation, uninstall)";;
+  *) die "unknown command $1 (install, add-client, add-address, show-client, status, check, update, enable-disguise, enable-obfuscation, uninstall)";;
 esac

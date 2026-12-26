@@ -61,6 +61,7 @@ type Manager struct {
 	cleanupErr            error // sticky until operator verifies network state and starts a fresh manager
 	startedAt             time.Time
 	expectsHandshake      bool
+	internet              *internetCheck
 	logf                  LogFunc
 }
 
@@ -378,6 +379,13 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 			m.log("INFO", "Post-quantum key renewal on: ML-KEM-768 + X25519 inside the tunnel")
 		}
 	}
+	if m.fullTunnel {
+		if probes, ok := newInternetProbes(cfg, func() (uint64, uint64) {
+			return wrappedTun.inboundPackets.Load(), wrappedTun.outboundPackets.Load()
+		}); ok {
+			m.internet = startInternetCheck(probes, m.log)
+		}
+	}
 	m.lastErr = ""
 	m.startedAt = time.Now()
 	m.expectsHandshake = false
@@ -426,6 +434,8 @@ func (m *Manager) stopCarrierInstance(carrier *managedCarrier) error {
 func (m *Manager) Disconnect() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.internet.stop()
+	m.internet = nil
 	m.pq.stop()
 	m.pq = nil
 	m.mobility.stop()
@@ -527,6 +537,9 @@ func (m *Manager) Status() Status {
 	}
 	if m.dev != nil && !m.startedAt.IsZero() {
 		s.SessionStartedAt = m.startedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if m.dev != nil {
+		s.Internet = m.internet.current()
 	}
 	s.DNSNote = "System DNS is unchanged in this split-tunnel build."
 	if m.pq != nil && m.dev != nil {

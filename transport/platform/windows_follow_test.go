@@ -14,7 +14,7 @@ func TestWindowsServerRoutesFollowTheNetwork(t *testing.T) {
 	home := WindowsPhysicalPath{Alias: "Wi-Fi", NextHop: ip("192.168.1.1"), Index: 7}
 	cafe := WindowsPhysicalPath{Alias: "Wi-Fi", NextHop: ip("10.0.0.1"), Index: 7}
 	r := NewWindowsServerRoutes(WindowsProtectedIPv4Plan{Physical: home, Endpoints: []WindowsTransportEndpoint{
-		{IP: ip("198.51.100.10"), Port: 51820, Protocol: "udp"}, {IP: ip("198.51.100.10"), Port: 443, Protocol: "tcp"}}})
+		{IP: ip("198.51.100.10"), Port: 51820, Protocol: "udp"}, {IP: ip("198.51.100.10"), Port: 443, Protocol: "tcp"}}}, home)
 	var scripts []string
 	answer, fail := "MOVED", error(nil)
 	run := func(s string) (string, error) { scripts = append(scripts, s); return answer, fail }
@@ -47,5 +47,27 @@ func TestWindowsServerRoutesFollowTheNetwork(t *testing.T) {
 	}
 	if err := r.Restore(run); err != nil || r.Current() != home || !strings.Contains(scripts[len(scripts)-1], "$hop = ''") {
 		t.Fatalf("restore: %v", err)
+	}
+}
+
+func TestWindowsServerRoutesOffTheDefaultRouterStay(t *testing.T) {
+	router := WindowsPhysicalPath{Alias: "Ethernet", NextHop: netip.MustParseAddr("192.168.1.1"), Index: 5}
+	other := WindowsPhysicalPath{Alias: "Wi-Fi", NextHop: netip.MustParseAddr("10.0.0.1"), Index: 7}
+	for name, physical := range map[string]WindowsPhysicalPath{
+		"behind the default router": router,
+		"behind another router":     {Alias: "Ethernet 2", NextHop: netip.MustParseAddr("172.29.8.245"), Index: 9},
+		"on the local network":      {Alias: "Ethernet", NextHop: netip.IPv4Unspecified(), Index: 5},
+	} {
+		r := NewWindowsServerRoutes(WindowsProtectedIPv4Plan{Physical: physical}, router)
+		run := func(string) (string, error) { return "MOVED", nil }
+		for i, step := range []struct{ router, want WindowsPhysicalPath }{{other, other}, {router, physical}, {router, physical}, {other, other}, {router, physical}} {
+			got := r.Target(step.router)
+			if got != step.want {
+				t.Errorf("%s, step %d: %+v", name, i, got)
+			}
+			if err := r.Move(got, run); err != nil || r.Current() != got {
+				t.Errorf("%s, step %d: %v", name, i, err)
+			}
+		}
 	}
 }

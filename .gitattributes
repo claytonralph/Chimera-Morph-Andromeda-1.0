@@ -13,3 +13,5 @@
 
 # Preserve published artifact checksums on every host.
 Releases/** -text
+*.sh text eol=lf
+*.py text eol=lf

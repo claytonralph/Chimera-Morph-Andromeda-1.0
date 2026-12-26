@@ -15,8 +15,10 @@ import (
 )
 
 // On Windows the probe uses the system ICMP service (IcmpSendEcho), which
-// needs no raw socket and no administrator rights. Each echo runs on its
-// own goroutine with a one second timeout; at most one is in flight.
+// needs no raw socket and no administrator rights. Each echo runs on its own
+// goroutine with its own handle. Several can be under way: the watch for a
+// dead path asks four times a second, and one lost echo that kept the others
+// from being sent would look like four unanswered ones.
 var (
 	iphlpapi          = windows.NewLazySystemDLL("iphlpapi.dll")
 	procIcmpCreate    = iphlpapi.NewProc("IcmpCreateFile")
@@ -26,14 +28,17 @@ var (
 
 type autopilotProbe struct {
 	target   netip.Addr
-	once     sync.Once
-	handle   uintptr
-	inFlight atomic.Bool
+	inFlight atomic.Int32
 	closed   atomic.Bool
 
 	mu   sync.Mutex
 	done []autopilotProbeResult
 }
+
+const (
+	autopilotProbesInFlight = 12
+	autopilotProbeTimeoutMs = 2000
+)
 
 func (p *autopilotProbe) finish(r autopilotProbeResult) {
 	p.mu.Lock()
@@ -55,33 +60,28 @@ func (p *autopilotProbe) results() []autopilotProbeResult {
 	return out
 }
 
-func (p *autopilotProbe) open() {
-	if procIcmpCreate.Find() != nil {
-		return
-	}
-	h, _, _ := procIcmpCreate.Call()
-	if h != 0 && h != uintptr(windows.InvalidHandle) {
-		p.handle = h
-	}
-}
-
 func (p *autopilotProbe) send() {
 	if p == nil || !p.target.Is4() || p.closed.Load() {
 		return
 	}
-	p.once.Do(p.open)
-	if p.handle == 0 || !p.inFlight.CompareAndSwap(false, true) {
+	if procIcmpCreate.Find() != nil || p.inFlight.Add(1) > autopilotProbesInFlight {
+		p.inFlight.Add(-1)
 		return
 	}
 	a := p.target.As4()
 	dest := uint32(a[0]) | uint32(a[1])<<8 | uint32(a[2])<<16 | uint32(a[3])<<24 // IPAddr is network order in memory
 	go func() {
-		defer p.inFlight.Store(false)
+		defer p.inFlight.Add(-1)
+		handle, _, _ := procIcmpCreate.Call()
+		if handle == 0 || handle == uintptr(windows.InvalidHandle) {
+			return
+		}
+		defer procIcmpCloseHndl.Call(handle)
 		payload := []byte("chimera!")
 		reply := make([]byte, 64+len(payload)+8) // ICMP_ECHO_REPLY + payload + error space
-		n, _, _ := procIcmpSendEcho.Call(p.handle, uintptr(dest),
+		n, _, _ := procIcmpSendEcho.Call(handle, uintptr(dest),
 			uintptr(unsafe.Pointer(&payload[0])), uintptr(len(payload)), 0,
-			uintptr(unsafe.Pointer(&reply[0])), uintptr(len(reply)), 2000)
+			uintptr(unsafe.Pointer(&reply[0])), uintptr(len(reply)), autopilotProbeTimeoutMs)
 		// ICMP_ECHO_REPLY: Address (4), Status (4), RoundTripTime ms (4).
 		status := uint32(reply[4]) | uint32(reply[5])<<8 | uint32(reply[6])<<16 | uint32(reply[7])<<24
 		rtt := uint32(reply[8]) | uint32(reply[9])<<8 | uint32(reply[10])<<16 | uint32(reply[11])<<24
@@ -94,13 +94,7 @@ func (p *autopilotProbe) send() {
 }
 
 func (p *autopilotProbe) close() {
-	if p == nil || !p.closed.CompareAndSwap(false, true) {
-		return
-	}
-	if p.handle != 0 {
-		for p.inFlight.Load() { // an echo holds the handle for at most one second
-			windows.SleepEx(20, false)
-		}
-		_, _, _ = procIcmpCloseHndl.Call(p.handle)
+	if p != nil {
+		p.closed.Store(true) // echoes under way end by themselves within two seconds
 	}
 }

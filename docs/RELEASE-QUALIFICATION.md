@@ -26,13 +26,15 @@ it from the Actions page before each release; every job keeps its evidence.
 | Job | What it establishes |
 | --- | --- |
 | Linux VPN (AMD64, ARM64) | `tools/ci/e2e_linux.py`: server and app in isolated networks. Full tunnel, VPN DNS, key renewal, fallback to QUIC/HTTP3 and TLS when blocked, recovery, hopping to a ready tunnel when an address or all UDP is blocked, behaviour at 10% packet loss, moving between networks while connected, network memory, kill switch after a crash, clean disconnect. All client packets are captured and any leak fails the job. |
-| Server install (AMD64, ARM64) | `tools/ci/qualify-server-install.sh`: systemd service, second device, restart, complete uninstall. |
+| Linux VPN, second step | `tools/ci/firewalls_linux.py`: the server next to the real Docker, ufw and firewalld, and with its usual ports taken by other programs. Browsing through the tunnel, the `check` command, the app's "no internet" message, and an uninstall that leaves the other rules as they were. |
+| Server install (AMD64, ARM64) | `tools/ci/qualify-server-install.sh`: systemd service, `check` and `check --fix`, second device, restart, a taken port 443, complete uninstall, and an update from the released 1.0.5. |
+| Windows VPN through a real server (AMD64) | `tools/ci/qualify-windows-live.ps1`: the installed Windows app and a real Chimera server in WSL on the same machine. Browsing, VPN DNS, key renewal, a 20 MiB download, and moving to a ready tunnel while ports, server addresses and all UDP are blocked. |
 | Windows (AMD64, ARM64) | `tools/ci/qualify-windows.ps1`: installer, driver library signature, tunnel adapter, kill switch while the server is unreachable, the server route following a change of network, and the block after the app is killed, and every way back: ON, Restore internet, `recover`. |
 | Source tests (ARM64) | The Linux race tests and native network tests, and the Windows tests, on ARM64. |
 | Extended fuzzing | Every fuzz target for five minutes. |
 | Vulnerability scan | Known vulnerabilities reachable from the code. |
 
-It does not cover traffic from a Windows device through a live server, real
-mobile or censored networks, long-running stability, code signing or an
+It does not cover a server across the real internet, real mobile or censored
+networks, long-running stability, code signing or an
 independent security review. Those remain manual; see
 [Testing Chimera on Windows](WINDOWS-TEST.md).

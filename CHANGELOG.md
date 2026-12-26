@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.6
+
+Works on servers that are not empty, says what is wrong, and moves between tunnels on Windows as it does on Linux. The Windows app was tested through a real Chimera server for the first time, which found three of the faults below.
+
+Server:
+
+- Fix devices that connected but had no internet when the server runs ufw, Docker or firewalld. Those refuse forwarded traffic by default; the tunnel now gets an exception in each.
+- Setup leaves ports that a website, Docker container or other VPN already uses to them, says so, and takes others.
+- Fix one busy port turning off all of QUIC, HTTP/3 and TLS. Now only that transport is missing.
+- Stopping the server no longer turns off forwarding that Docker or another VPN has come to rely on.
+- New `check`: before an install it shows what would clash; afterwards it finds out why something does not work and says how to fix it. `check --fix` repairs the service and firewall settings.
+- New `update`: installs a new server version and keeps every key, port and profile. Before, only a new installation did it.
+- `uninstall` removes only the firewall rules that setup added.
+
+App:
+
+- Say "Connected, but no internet" when the server answers but does not pass traffic on, or cannot look up names, and say when a server does not answer at all.
+- Fix memory that was never freed: each time the VPN was turned on and off, about 2 to 4 MB stayed in use until the app was closed.
+- Windows: fix ON failing with "backend startup not confirmed" on a network where Chimera had learned to start on QUIC, HTTP/3 or TLS.
+- Windows: fix a working tunnel being given up because of one lost test packet.
+- Windows: fix the route to a server that is not behind the default router, such as one on the same local network, being moved to that router after a few seconds.
+
+
 ## 1.0.5
 
 Ready tunnels, IP hopping and per-server ports. Measured with a real tunnel between isolated Linux networks, asking the server ten times a second while the path in use was cut:

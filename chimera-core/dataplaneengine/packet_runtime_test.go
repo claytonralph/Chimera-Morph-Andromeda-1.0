@@ -6,8 +6,10 @@ package dataplaneengine
 import (
 	morph "chimera.dev/morphengine/morph"
 	"errors"
+	goruntime "runtime"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestNeutralPacketRuntimeObservations(t *testing.T) {
@@ -102,4 +104,37 @@ func TestNeutralPacketRuntimeDisabled(t *testing.T) {
 	if owner.PeerCount() != 0 || owner.Evidence().AuthenticatedPeerPackets != 0 || owner.Evidence().MobilityObservedPeers != 0 || owner.Evidence().TransportHandshakes != 0 {
 		t.Fatal("disabled features recorded activity")
 	}
+}
+
+// A backend hangs cleanup work on objects its peers own, and that work points
+// back at the whole device. A closed session must not keep its peers listed, or
+// neither is ever freed.
+func TestReleasedRuntimeLetsThePeerGo(t *testing.T) {
+	type peer struct {
+		owner *PacketRuntime[*peer]
+		queue *[1 << 16]byte
+	}
+	freed := make(chan struct{})
+	func() {
+		runtime, err := NewPacketRuntime[*peer](&morph.DeviceConfig{}, true, true, func() bool { return true })
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &peer{owner: runtime, queue: new([1 << 16]byte)}
+		goruntime.SetFinalizer(p.queue, func(*[1 << 16]byte) { _ = runtime.PeerCount(); close(freed) })
+		runtime.ObserveEndpoint(p, "192.0.2.1:51820", "192.0.2.1:51820")
+		if runtime.PeerRuntime(p) == nil || runtime.PeerCount() != 1 {
+			t.Fatal("peer not listed")
+		}
+		runtime.Release()
+	}()
+	for range 100 {
+		goruntime.GC()
+		select {
+		case <-freed:
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	t.Fatal("the peer of a closed session is still held")
 }

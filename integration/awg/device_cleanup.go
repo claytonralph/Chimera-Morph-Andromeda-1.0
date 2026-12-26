@@ -42,6 +42,7 @@ func closeOwnedDevice(dev *awgdevice.Device, t *coreTun) error {
 		return err
 	}
 	err = errors.Join(err, t.Close())
+	t.packetRuntime.Release()
 	if t.bindCloseFailed.Load() {
 		err = errors.Join(err, errBackendSocketCleanup)
 	}

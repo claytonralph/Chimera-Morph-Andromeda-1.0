@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# The other end for qualify-windows-live.ps1: a real Chimera server inside
+# WSL on the Windows test machine, with a small "internet" behind it (one
+# website, a DNS server, the address the app asks for its internet check).
+#
+#   wsl-server.sh prepare SERVER_PACKAGE.tar.gz PROFILE_OUT   install and write the device profile
+#   wsl-server.sh serve                                       run the server (stays in the foreground)
+#   wsl-server.sh block address A | ports "P P" | udp | internet
+#   wsl-server.sh unblock
+set -euo pipefail
+work=/opt/chimera-test
+first=198.51.100.10 second=198.51.100.11 web=52.0.0.80
+case "${1:?command}" in
+prepare)
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables iproute2 iptables python3 > /dev/null
+  rm -rf "$work"; mkdir -p "$work/package" "$work/root"
+  tar -xzf "$2" -C "$work/package" --strip-components=1
+  test -c /dev/net/tun || modprobe tun || true
+  test -c /dev/net/tun || { echo "no TUN in this kernel" >&2; exit 1; }
+  ip addr replace "$first/24" dev eth0
+  ip addr replace "$second/24" dev eth0
+  ip netns del internet 2>/dev/null || true
+  ip netns add internet
+  ip link add web0 type veth peer name eth0 netns internet
+  ip addr add 52.0.0.1/24 dev web0; ip link set web0 up
+  ip -n internet addr add "$web/24" dev eth0
+  ip -n internet addr add 1.1.1.1/32 dev lo
+  ip -n internet link set lo up; ip -n internet link set eth0 up
+  ip -n internet route add default via 52.0.0.1
+  ip route replace 1.1.1.1/32 via "$web"
+  python3 - "$(dirname "$0")/e2e_linux.py" "$work/web.py" <<'PY'
+import re, sys
+source = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(re.search(r"WEB_SERVICE = r'''(.*?)'''", source, re.S)[1])
+PY
+  CHIMERA_ROOT="$work/root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4="$first" CHIMERA_PUBLIC_IPV6="" CHIMERA_EGRESS=web0 \
+    bash "$work/package/chimera-setup.sh" --extra-addresses "$second" > /dev/null
+  cp "$work/root/etc/chimera/clients/client1.conf" "$3"
+  echo "prepared $("$work/package/chimera-server" version) on $(uname -r), address $(ip -4 -br addr show eth0 | awk '{print $3}')"
+  ;;
+serve)
+  rm -f /etc/resolv.conf; echo "nameserver $web" > /etc/resolv.conf
+  ip netns exec internet python3 "$work/web.py" "$work/internet.log" &
+  nft -f "$work/root/etc/chimera/firewall.nft"
+  bash "$work/root/etc/chimera/firewall.sh" up || true
+  mkdir -p /run/chimera /var/lib/chimera
+  exec "$work/root/usr/local/sbin/chimera-server" --config "$work/root/etc/chimera/server.conf" --interface chimera0 --gateway web0 --endurance-probe
+  ;;
+block)
+  "$0" unblock
+  case "$2" in
+    address) rule="ip daddr $3 drop" ;;
+    ports) rule="udp dport { ${3// /, } } drop" ;;
+    udp) rule='meta l4proto udp drop' ;;
+    internet) rule='' ;;
+    *) exit 2 ;;
+  esac
+  if [[ -n "$rule" ]]; then
+    nft "add table inet censor; add chain inet censor in { type filter hook prerouting priority -300; }; add rule inet censor in iifname eth0 $rule"
+  else
+    nft 'add table inet censor; add chain inet censor through { type filter hook forward priority -300; }; add rule inet censor through iifname chimera0 drop'
+  fi
+  ;;
+unblock) nft delete table inet censor 2>/dev/null || true ;;
+*) exit 2 ;;
+esac

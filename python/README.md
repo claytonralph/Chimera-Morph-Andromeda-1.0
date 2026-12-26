@@ -56,4 +56,4 @@ CHIMERA_URL='http://127.0.0.1:41234#token' chimera-morph status
 
 ## Status
 
-Experimental. There has been no independent security review. Made for Chimera 1.0.5. Apache License 2.0.
+Experimental. There has been no independent security review. Made for Chimera 1.0.6. Apache License 2.0.

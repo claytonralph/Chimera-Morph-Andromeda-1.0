@@ -10,6 +10,9 @@ connect from the Chimera app by pressing ON.
   "TUN/TAP" switch in their control panel.
 - Root access (`sudo`).
 
+To see first whether something on the server would clash, run
+`sudo bash chimera-setup.sh check`. Before an install it changes nothing.
+
 ## Install
 
 Copy the server package to the VPS and run the setup script:
@@ -153,6 +156,50 @@ reconnect within seconds) and prints the new profile. Profiles are kept in
 sudo bash chimera-setup.sh show-client laptop
 ```
 
+
+## Next to Docker, Amnezia, a website or a firewall
+
+A fresh VPS is the simplest, but Chimera can share one:
+
+- **Ports in use stay with whoever has them.** If a website has TCP 443, or a
+  container such as Amnezia's publishes one of Chimera's ports, setup says so and
+  takes another port. The profile names the ports that were chosen. Strict
+  networks may let only port 443 through, so leave it free if you can.
+- **Firewalls get an exception for the tunnel only.** ufw and Docker refuse
+  forwarded traffic by default, and firewalld does too: devices would connect
+  but no website would open. While the service runs, rules marked `chimera` let
+  the tunnel's traffic pass. Nothing else in those firewalls is changed.
+- **Forwarding stays on** when the service stops, if Docker or another VPN on the
+  server uses it.
+- A firewall of your own in nftables that drops forwarded traffic is not changed.
+  `check` names it and prints the two rules to add.
+
+## When something does not work
+
+```sh
+sudo bash chimera-setup.sh check
+```
+
+This checks the service, its ports, the server's own internet and DNS, forwarding,
+other firewalls, and whether traffic from outside arrives at all, and says what to
+do about each problem. `check --fix` writes the service and firewall settings again
+and restarts the service; keys and profiles stay.
+
+The app says it too: "Connected, but no internet" means that the server answers but
+does not pass traffic on. To find out, the app asks through the tunnel, every ten to
+fifteen minutes, whether 1.1.1.1, 8.8.8.8 or 9.9.9.9 accepts a connection, and
+whether the server can look up one name. It sends no other data.
+
+## Updating the server
+
+Copy the new server package to the server, unpack it, and run in its folder:
+
+```sh
+sudo bash chimera-setup.sh update
+```
+
+Keys, ports and profiles stay, so devices need nothing. If the new version does not
+start, the previous one is put back.
 
 ## Several addresses (IP hopping)
 
@@ -324,8 +371,13 @@ Only Chimera's own resources are created, and `uninstall` removes them all:
   the Autopilot CA key, the website certificate and the list of device
   certificate pins, and `site/` with the website's pages)
 - the nftables table `inet chimera_setup`. The service loads it when it
-  starts and deletes it when it stops. When ufw or firewalld is active, the
-  same ports are allowed there too.
+  starts and deletes it when it stops.
+- rules with the comment `chimera` in iptables, for the ports and the tunnel,
+  while the service runs. When ufw or firewalld is active, the ports are allowed
+  there too, and firewalld trusts the tunnel interface. `uninstall` removes
+  exactly what setup added; rules that were there before stay. On a server first
+  installed with 1.0.5 or older, a rule for TCP 443 stays too, because those
+  versions did not note whether it was there before.
 
 - in full-tunnel mode, the nftables table `inet chimera_ordinary_gateway`
   (NAT and forwarding for the tunnel network only; private and special-use
