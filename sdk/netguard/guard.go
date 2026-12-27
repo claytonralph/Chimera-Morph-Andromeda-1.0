@@ -24,6 +24,10 @@ const DefaultRouteTable = 11806
 const DefaultTransportPriority = 11800
 const DefaultTunnelPriority = 11810
 
+// DefaultUnreachablePriority stops packets to a transport endpoint that the
+// main table cannot route. They would otherwise fall through to the tunnel.
+const DefaultUnreachablePriority = 11805
+
 var interfaceName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`)
 
 // Only the exact iproute2 table-absence diagnostic is an empty route table.
@@ -36,7 +40,7 @@ type Endpoint struct {
 	IP       string `json:"ip"`
 	Port     uint16 `json:"port"`
 	Protocol string `json:"protocol"` // tcp or udp
-	Uplink   string `json:"uplink"`   // physical interface name
+	Uplink   string `json:"uplink"`   // physical interface name; empty while no network leads there
 }
 
 type Config struct {
@@ -47,7 +51,7 @@ type Config struct {
 	RouteIPv4    bool       `json:"route_ipv4"`
 	RouteIPv6    bool       `json:"route_ipv6"`
 	AllowDHCP    bool       `json:"allow_dhcp,omitempty"`
-	FullTunnel   bool       `json:"full_tunnel,omitempty"` // IPv4 full tunnel, IPv6 application traffic blocked
+	FullTunnel   bool       `json:"full_tunnel,omitempty"` // all application traffic; without RouteIPv6, IPv6 is blocked
 	DNSMode      string     `json:"dns_mode,omitempty"`    // resolved (default) or administrator-owned static resolver
 }
 
@@ -73,23 +77,24 @@ func (c Config) Validate() error {
 	if c.DNSMode == "static" && !c.FullTunnel {
 		return errors.New("static DNS mode requires full_tunnel")
 	}
-	if c.FullTunnel && (!c.RouteIPv4 || c.RouteIPv6 || c.AllowDHCP || len(c.DNS) == 0) {
-		return errors.New("full_tunnel requires IPv4 routing, IPv6 blocking, no DHCP exception and VPN DNS")
+	if c.FullTunnel && (!c.RouteIPv4 || c.AllowDHCP || len(c.DNS) == 0) {
+		return errors.New("full_tunnel requires IPv4 routing, no DHCP exception and VPN DNS")
 	}
 	seen := make(map[string]bool)
+	reachable := false
 	for _, e := range c.Endpoints {
 		ip, err := netip.ParseAddr(e.IP)
 		if err != nil || ip.Is4In6() || ip.IsUnspecified() || ip.IsLoopback() || !ip.IsGlobalUnicast() || ip.Zone() != "" {
 			return fmt.Errorf("transport endpoint must be a literal unicast non-loopback IP: %q", e.IP)
 		}
-		if c.FullTunnel && !ip.Is4() {
-			return errors.New("full_tunnel requires IPv4 physical endpoints")
-		}
 		if e.IP != ip.String() {
 			return fmt.Errorf("use canonical IP spelling: %q", e.IP)
 		}
-		if !interfaceName.MatchString(e.Uplink) || e.Uplink == "lo" || e.Uplink == c.Tunnel {
-			return fmt.Errorf("invalid physical uplink %q", e.Uplink)
+		if e.Uplink != "" {
+			if !interfaceName.MatchString(e.Uplink) || e.Uplink == "lo" || e.Uplink == c.Tunnel {
+				return fmt.Errorf("invalid physical uplink %q", e.Uplink)
+			}
+			reachable = true
 		}
 		if e.Port == 0 || (e.Protocol != "tcp" && e.Protocol != "udp") {
 			return fmt.Errorf("invalid endpoint protocol/port for %s", e.IP)
@@ -99,6 +104,9 @@ func (c Config) Validate() error {
 			return fmt.Errorf("duplicate endpoint %s", key)
 		}
 		seen[key] = true
+	}
+	if !reachable {
+		return errors.New("no transport endpoint has a physical uplink")
 	}
 	if len(c.DNS) > 4 {
 		return errors.New("at most four VPN DNS IP addresses")
@@ -138,10 +146,12 @@ func (c Config) RenderNft() (string, error) {
 	fmt.Fprintf(&b, "add table inet %s\n", Table)
 	fmt.Fprintf(&b, "add chain inet %s output { type filter hook output priority -50; policy drop; }\n", Table)
 	fmt.Fprintf(&b, "add rule inet %s output oifname \"lo\" accept\n", Table)
-	if c.FullTunnel {
+	if c.FullTunnel && !c.RouteIPv6 {
 		fmt.Fprintf(&b, "add rule inet %s output oifname \"%s\" meta nfproto ipv4 accept\n", Table, c.Tunnel)
 	} else {
 		fmt.Fprintf(&b, "add rule inet %s output oifname \"%s\" accept\n", Table, c.Tunnel)
+	}
+	if c.permitsNeighbourDiscovery() {
 		// IPv6 neighbors need kernel-generated NDP for physical edge reachability.
 		fmt.Fprintf(&b, "add rule inet %s output ip6 nexthdr ipv6-icmp icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept\n", Table)
 	}
@@ -152,6 +162,9 @@ func (c Config) RenderNft() (string, error) {
 		fmt.Fprintf(&b, "add rule inet %s output udp sport 546 udp dport 547 ip6 daddr ff02::1:2 accept\n", Table)
 	}
 	for _, e := range c.Endpoints {
+		if e.Uplink == "" {
+			continue
+		}
 		family := "ip"
 		if strings.Contains(e.IP, ":") {
 			family = "ip6"
@@ -159,6 +172,20 @@ func (c Config) RenderNft() (string, error) {
 		fmt.Fprintf(&b, "add rule inet %s output meta skuid %d oifname \"%s\" %s daddr %s %s dport %d accept\n", Table, c.TransportUID, e.Uplink, family, e.IP, e.Protocol, e.Port)
 	}
 	return b.String(), nil
+}
+
+// permitsNeighbourDiscovery: IPv6 cannot reach a router, and so the server,
+// without it. A full tunnel to IPv4 addresses only has no use for it.
+func (c Config) permitsNeighbourDiscovery() bool {
+	if !c.FullTunnel {
+		return true
+	}
+	for _, e := range c.Endpoints {
+		if familyFlag(e.IP) == "-6" {
+			return true
+		}
+	}
+	return false
 }
 
 type Runner interface {
@@ -263,7 +290,7 @@ func (o Operations) checkRules(family string) error {
 	}
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimSpace(line)
-		for _, p := range []int{DefaultTransportPriority, DefaultTunnelPriority} {
+		for _, p := range []int{DefaultTransportPriority, DefaultUnreachablePriority, DefaultTunnelPriority} {
 			if strings.HasPrefix(line, strconv.Itoa(p)+":") {
 				return fmt.Errorf("reserved ip rule priority %d already in use: %s", p, line)
 			}
@@ -354,6 +381,11 @@ func (o Operations) Routes(c Config) error {
 		seen[k] = true
 		if _, err := o.run(nil, "ip", familyFlag(e.IP), "rule", "add", "pref", strconv.Itoa(DefaultTransportPriority), "to", hostPrefix(e.IP), "lookup", "main"); err != nil {
 			return err
+		}
+		if familyFlag(e.IP) == "-6" {
+			if _, err := o.run(nil, "ip", "-6", "rule", "add", "pref", strconv.Itoa(DefaultUnreachablePriority), "to", hostPrefix(e.IP), "unreachable"); err != nil {
+				return err
+			}
 		}
 	}
 	for _, f := range []struct {
@@ -548,6 +580,23 @@ func (o Operations) routeCleanupPlan(c Config) ([][]string, error) {
 			seen[canonical] = true
 			commands = append(commands, []string{family, "rule", "del", "pref", strconv.Itoa(DefaultTransportPriority), "to", expected[canonical], "lookup", "main"})
 		}
+		stopped := make(map[string]bool)
+		for _, line := range strings.Split(text, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, strconv.Itoa(DefaultUnreachablePriority)+":") {
+				continue
+			}
+			f := strings.Fields(line)
+			if len(f) != 6 || f[1] != "from" || f[2] != "all" || f[3] != "to" || f[5] != "unreachable" {
+				return nil, fmt.Errorf("unexpected unreachable rule, refusing cleanup: %s", line)
+			}
+			ip := strings.TrimSuffix(f[4], "/128")
+			if expected[ip] == "" || stopped[ip] {
+				return nil, fmt.Errorf("unrecognized or duplicated unreachable rule: %s", line)
+			}
+			stopped[ip] = true
+			commands = append(commands, []string{family, "rule", "del", "pref", strconv.Itoa(DefaultUnreachablePriority), "to", expected[ip], "unreachable"})
+		}
 	}
 	for _, f := range []struct {
 		flag   string
@@ -612,6 +661,9 @@ func VerifyInterface(c Config) error {
 		return errors.New("tunnel interface is not up")
 	}
 	for _, e := range c.Endpoints {
+		if e.Uplink == "" {
+			continue
+		}
 		uplink, err := net.InterfaceByName(e.Uplink)
 		if err != nil {
 			return fmt.Errorf("transport uplink %s unavailable: %w", e.Uplink, err)

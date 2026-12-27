@@ -26,10 +26,13 @@ func policyRule(matches ...any) []any { return append(matches, policyAccept()) }
 
 func expectedPolicyExpressions(c Config) [][]any {
 	rules := [][]any{policyRule(policyMatch(policyMeta("oifname"), "lo"))}
-	if c.FullTunnel {
+	if c.FullTunnel && !c.RouteIPv6 {
 		rules = append(rules, policyRule(policyMatch(policyMeta("oifname"), c.Tunnel), policyMatch(policyMeta("nfproto"), "ipv4")))
 	} else {
-		rules = append(rules, policyRule(policyMatch(policyMeta("oifname"), c.Tunnel)), []any{
+		rules = append(rules, policyRule(policyMatch(policyMeta("oifname"), c.Tunnel)))
+	}
+	if c.permitsNeighbourDiscovery() {
+		rules = append(rules, []any{
 			policyMatch(policyPayload("ip6", "nexthdr"), "ipv6-icmp"),
 			map[string]any{"match": map[string]any{"op": "in", "left": policyPayload("icmpv6", "type"), "right": map[string]any{"set": []any{"nd-neighbor-solicit", "nd-neighbor-advert", "nd-router-solicit"}}}},
 			policyAccept(),
@@ -42,6 +45,9 @@ func expectedPolicyExpressions(c Config) [][]any {
 		)
 	}
 	for _, e := range c.Endpoints {
+		if e.Uplink == "" {
+			continue
+		}
 		family := "ip"
 		if familyFlag(e.IP) == "-6" {
 			family = "ip6"

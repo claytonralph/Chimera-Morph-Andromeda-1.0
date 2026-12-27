@@ -151,9 +151,10 @@ func RequestsFullTunnel(p Profile) bool {
 // ValidateFullTunnel admits the ordinary IPv4 full tunnel: all IPv4 traffic
 // and DNS go through one direct peer, and the platform installs its kill
 // switch (nftables on Linux, WFP on Windows) before routes and DNS change.
-// IPv6 is blocked by that kill switch rather than routed, so an IPv6 default
-// route is refused, as are carriers whose separate processes the kill switch
-// cannot cover, packet marks and backend obfuscation extensions.
+// IPv6 goes through the tunnel as well when the peer routes ::/0 and there is
+// an IPv6 tunnel address; otherwise that kill switch blocks it. Refused are
+// carriers whose separate processes the kill switch cannot cover, packet marks
+// and backend obfuscation extensions.
 func ValidateFullTunnel(p Profile, allowPQ bool) error {
 	if !p.AutoRoutes || p.PacketMark || p.BackendExtensions || p.NonDirectCarrier || (p.PQRequested && !allowPQ) {
 		return errors.New("full tunnel supports direct ordinary profiles with automatic routes only")
@@ -164,20 +165,32 @@ func ValidateFullTunnel(p Profile, allowPQ bool) error {
 	if len(p.Addresses) == 0 || len(p.Peers) != 1 {
 		return errors.New("full tunnel requires a tunnel address and exactly one peer")
 	}
+	v4, v6 := false, false
 	for _, a := range p.Addresses {
-		if !privateIPv4Prefix(a) || !a.Addr().IsGlobalUnicast() {
-			return errors.New("full tunnel requires a private IPv4 tunnel address")
+		switch {
+		case privateIPv4Prefix(a) && a.Addr().IsGlobalUnicast():
+			v4 = true
+		case a.Addr().Is6() && a.Addr().IsPrivate():
+			v6 = true
+		default:
+			return errors.New("full tunnel requires private tunnel addresses")
 		}
+	}
+	if !v4 {
+		return errors.New("full tunnel requires a private IPv4 tunnel address")
 	}
 	peer := p.Peers[0]
 	for _, r := range peer.Routes {
-		if !r.IsValid() || !r.Addr().Is4() || r.Bits() != 0 {
-			return errors.New("full tunnel peer must route exactly 0.0.0.0/0")
+		if !r.IsValid() || r.Bits() != 0 {
+			return errors.New("full tunnel peer must route exactly 0.0.0.0/0, and ::/0 to include IPv6")
+		}
+		if r.Addr().Is6() && !v6 {
+			return errors.New("::/0 requires an IPv6 tunnel address")
 		}
 	}
 	endpoint, err := netip.ParseAddrPort(peer.Endpoint)
-	if err != nil || !endpoint.Addr().Is4() || !endpoint.Addr().IsGlobalUnicast() || endpoint.Port() == 0 {
-		return errors.New("full tunnel requires an explicit unicast IPv4 peer endpoint")
+	if err != nil || endpoint.Addr().Is4In6() || endpoint.Addr().Zone() != "" || !endpoint.Addr().IsGlobalUnicast() || endpoint.Port() == 0 {
+		return errors.New("full tunnel requires an explicit unicast peer endpoint")
 	}
 	for _, a := range p.Addresses {
 		if a.Masked().Contains(endpoint.Addr()) {

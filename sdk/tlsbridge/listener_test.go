@@ -60,6 +60,7 @@ func TestManagedExclusiveAdmission(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	waitFor(t, func() bool { return m.Stats().Admitted == 2 })
 	stopManaged(t, cancel, done)
 	if _, e = s2.ReadPacket(buf); e == nil {
 		t.Fatal("session alive after listener stopped")

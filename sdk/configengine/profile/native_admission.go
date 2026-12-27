@@ -11,12 +11,8 @@ import (
 // ValidateNativeApplication validates a parsed model's native route and DNS intent.
 // It does not grant activation or authorise a protected network owner.
 func (cfg Config) ValidateNativeApplication() error {
-	for _, peer := range cfg.Peers {
-		for _, prefix := range peer.AllowedIPs {
-			if prefix.Addr().Is6() && DefaultLikePrefix(prefix) {
-				return fmt.Errorf("IPv6 full-tunnel routing is unavailable")
-			}
-		}
+	if cfg.selectsIPv6Default() && !cfg.CarriesIPv6() {
+		return fmt.Errorf("routing all IPv6 through the tunnel requires an IPv4 full tunnel and an IPv6 tunnel address")
 	}
 	if len(cfg.Interface.DNS) != 0 {
 		if !cfg.RequestsFullTunnel() || cfg.Interface.Carrier.Role == "server" {

@@ -98,6 +98,9 @@ func guardLinuxOwnedSettings(iface string, baseline linuxOwnedSettings, read fun
 					return fail()
 				}
 				delete(addresses, p)
+				if !before.addresses[p] && !before.up && p.Addr().Is6() {
+					return "", nil // Linux drops IPv6 addresses when a link goes down
+				}
 				if !before.addresses[p] {
 					return fail()
 				}

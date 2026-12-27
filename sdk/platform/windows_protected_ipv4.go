@@ -27,14 +27,20 @@ type WindowsPhysicalPath struct {
 	Index   uint32
 }
 
-// WindowsProtectedIPv4Plan describes one protected IPv4 full-tunnel lifetime.
+// WindowsProtectedIPv4Plan describes one protected full-tunnel lifetime.
 // Guard: the persistent Defender Firewall lockdown (Set-ChimeraLockdown.ps1).
 // Routes: a pinned host route per endpoint via the physical path, then the
 // two IPv4 half-default routes on the tunnel. DNS: the profile servers on the
-// tunnel adapter. IPv6 has no route and is blocked by the guard's default.
+// tunnel adapter. IPv6 gets the same half-default routes when the plan says so;
+// otherwise it has no route and is blocked by the guard's default.
 type WindowsProtectedIPv4Plan struct {
-	TunnelAlias    string
+	TunnelAlias string
+	// Physical is the way to the server's IPv4 addresses, Physical6 to its
+	// IPv6 ones. Either is zero when this network has none; the addresses stay
+	// permitted, so that they work once the device has such a network.
 	Physical       WindowsPhysicalPath
+	Physical6      WindowsPhysicalPath
+	IPv6           bool   // IPv6 goes through the tunnel too; otherwise it is blocked
 	Program        string // absolute path of the process that sends transport packets
 	LockdownScript string // absolute path of Set-ChimeraLockdown.ps1 (script guard only)
 	Endpoints      []WindowsTransportEndpoint
@@ -45,16 +51,27 @@ type WindowsProtectedIPv4Plan struct {
 	Guard *ProtectedIPv4Stage
 }
 
-var windowsHalfDefaults = []string{"0.0.0.0/1", "128.0.0.0/1"}
+var (
+	windowsHalfDefaults  = []string{"0.0.0.0/1", "128.0.0.0/1"}
+	windowsHalfDefaults6 = []string{"::/1", "8000::/1"}
+)
+
+func (p WindowsPhysicalPath) valid(ipv6 bool) bool {
+	return validWindowsAlias(p.Alias) && p.Index != 0 && p.NextHop.IsValid() && p.NextHop.Is6() == ipv6 && p.NextHop.Zone() == ""
+}
 
 // ValidateWindowsProtectedIPv4Plan rejects anything the native scripts would
 // refuse, before any host state is touched.
 func ValidateWindowsProtectedIPv4Plan(p WindowsProtectedIPv4Plan) error {
-	if !validWindowsAlias(p.TunnelAlias) || !validWindowsAlias(p.Physical.Alias) || strings.EqualFold(p.TunnelAlias, p.Physical.Alias) {
+	if !validWindowsAlias(p.TunnelAlias) || strings.EqualFold(p.TunnelAlias, p.Physical.Alias) || strings.EqualFold(p.TunnelAlias, p.Physical6.Alias) {
 		return errors.New("distinct tunnel and physical interface aliases required")
 	}
-	if p.Physical.Index == 0 || !p.Physical.NextHop.IsValid() || !p.Physical.NextHop.Is4() {
-		return errors.New("physical IPv4 path unconfirmed")
+	none := WindowsPhysicalPath{}
+	if p.Physical == none && p.Physical6 == none || p.Physical != none && !p.Physical.valid(false) || p.Physical6 != none && !p.Physical6.valid(true) {
+		return errors.New("physical path unconfirmed")
+	}
+	if p.Guard == nil && (p.Physical == none || p.Physical6 != none || p.IPv6) {
+		return errors.New("the Windows Firewall lockdown script supports IPv4 only")
 	}
 	if !windowsAbsolute(p.Program) {
 		return errors.New("absolute transport program path required")
@@ -70,8 +87,8 @@ func ValidateWindowsProtectedIPv4Plan(p WindowsProtectedIPv4Plan) error {
 	}
 	seen := map[string]bool{}
 	for _, e := range p.Endpoints {
-		if !e.IP.Is4() || !e.IP.IsGlobalUnicast() {
-			return fmt.Errorf("transport endpoint %s is not a unicast IPv4 address", e.IP)
+		if !e.IP.IsGlobalUnicast() || e.IP.Is4In6() || e.IP.Zone() != "" || e.IP.Is6() && p.Guard == nil {
+			return fmt.Errorf("transport endpoint %s is not a supported unicast address", e.IP)
 		}
 		if e.Port == 0 || (e.Protocol != "udp" && e.Protocol != "tcp") {
 			return fmt.Errorf("invalid transport endpoint %s/%s/%d", e.IP, e.Protocol, e.Port)
@@ -121,14 +138,35 @@ Write-Output ('PATH:' + $a.Name + '|' + $route.NextHop + '|' + $route.InterfaceI
 
 // ParseWindowsPhysicalPath parses WindowsPhysicalPathScript output.
 func ParseWindowsPhysicalPath(out string) (WindowsPhysicalPath, error) {
+	p, err := parseWindowsPhysicalPath(out)
+	if err == nil && (!p.NextHop.Is4() || p.NextHop.IsUnspecified()) {
+		return WindowsPhysicalPath{}, errors.New("physical route has no IPv4 gateway (on-link endpoints are unsupported)")
+	}
+	return p, err
+}
+
+// ParseWindowsPhysicalPath6 is the same for an IPv6 endpoint. Its router is
+// usually a link-local address; the interface index already says on which link.
+func ParseWindowsPhysicalPath6(out string) (WindowsPhysicalPath, error) {
+	p, err := parseWindowsPhysicalPath(out)
+	if err == nil {
+		p.NextHop = p.NextHop.WithZone("")
+		if !p.NextHop.Is6() || p.NextHop.IsUnspecified() {
+			return WindowsPhysicalPath{}, errors.New("physical route has no IPv6 gateway")
+		}
+	}
+	return p, err
+}
+
+func parseWindowsPhysicalPath(out string) (WindowsPhysicalPath, error) {
 	raw, ok := strings.CutPrefix(strings.TrimSpace(out), "PATH:")
 	parts := strings.Split(raw, "|")
 	if !ok || len(parts) != 3 {
 		return WindowsPhysicalPath{}, errors.New("unexpected physical route readback")
 	}
 	hop, err := netip.ParseAddr(parts[1])
-	if err != nil || !hop.Is4() || hop.IsUnspecified() {
-		return WindowsPhysicalPath{}, errors.New("physical route has no IPv4 gateway (on-link endpoints are unsupported)")
+	if err != nil {
+		return WindowsPhysicalPath{}, errors.New("unexpected physical route readback")
 	}
 	idx, err := strconv.ParseUint(parts[2], 10, 32)
 	if err != nil || idx == 0 {
@@ -253,10 +291,21 @@ func ConfigureWindowsProtectedIPv4(ctx context.Context, p WindowsProtectedIPv4Pl
 			continue
 		}
 		pinned[e.IP] = true
-		routes = append(routes, ownedRoute{physical, netip.PrefixFrom(e.IP, 32).String(), p.Physical.NextHop.String()})
+		way := p.Physical
+		if e.IP.Is6() {
+			way = p.Physical6
+		}
+		if way.Index != 0 {
+			routes = append(routes, ownedRoute{quotePowerShell(way.Alias), netip.PrefixFrom(e.IP, e.IP.BitLen()).String(), way.NextHop.String()})
+		}
 	}
 	for _, d := range windowsHalfDefaults {
 		routes = append(routes, ownedRoute{tunnel, d, "0.0.0.0"})
+	}
+	if p.IPv6 {
+		for _, d := range windowsHalfDefaults6 {
+			routes = append(routes, ownedRoute{tunnel, d, "::"})
+		}
 	}
 	routeStage := ProtectedIPv4Stage{
 		Apply: func(context.Context) (func() error, error) {

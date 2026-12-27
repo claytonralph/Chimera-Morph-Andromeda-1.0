@@ -167,10 +167,41 @@ func defaultIPv4GatewayEgress(out string) (string, error) {
 // protected-carrier, PQ or native admission gate is granted by this function.
 // Call the returned cleanup exactly once after retiring dependent DNS workers.
 func AcquireOrdinaryIPv4Gateway(tunnel, egress string, peers []netip.Addr, servicePorts ...uint16) (func() error, error) {
+	cleanup, _, err := AcquireOrdinaryGateway(tunnel, egress, peers, nil, servicePorts...)
+	return cleanup, err
+}
+
+// AcquireOrdinaryGateway is the same for devices that also have an IPv6
+// address in the tunnel. A server that cannot forward IPv6 still serves IPv4;
+// noIPv6 then says why.
+func AcquireOrdinaryGateway(tunnel, egress string, peers, peers6 []netip.Addr, servicePorts ...uint16) (cleanup func() error, noIPv6, err error) {
 	policy, err := IPv4GatewayServicePolicy(tunnel, egress, peers, servicePorts...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	if policy, err = withIPv6Peers(policy, tunnel, egress, peers6); err != nil {
+		return nil, nil, err
+	}
+	shared := func() bool { return hostForwardingShared(tunnel) }
+	cleanup, err = acquireIPv4GatewayPolicy(policy, shared)
+	if err != nil || len(peers6) == 0 {
+		return cleanup, nil, err
+	}
+	undo6, noIPv6 := acquireIPv6Forwarding(nativeIPv6ForwardOps(shared))
+	if noIPv6 != nil {
+		return cleanup, noIPv6, nil
+	}
+	table := cleanup
+	return func() error {
+		// Forwarding first: the table keeps the tunnel closed until it is off.
+		if err := undo6(); err != nil {
+			return errors.Join(ErrGatewayCleanupIncomplete, err, table())
+		}
+		return table()
+	}, nil, nil
+}
+
+func acquireIPv4GatewayPolicy(policy string, shared func() bool) (func() error, error) {
 	mutate, err := newTrustedLinuxToolRunnerInput("nft", policy)
 	if err != nil {
 		return nil, err
@@ -192,18 +223,20 @@ func AcquireOrdinaryIPv4Gateway(tunnel, egress string, peers []netip.Addr, servi
 			}
 			return gatewayTableAbsent(out)
 		},
-		shared: func() bool {
-			interfaces, err := net.Interfaces()
-			if err != nil {
-				return true
-			}
-			names := make([]string, 0, len(interfaces))
-			for _, i := range interfaces {
-				names = append(names, i.Name)
-			}
-			return forwardingShared(names, tunnel)
-		},
+		shared: shared,
 	})
+}
+
+func hostForwardingShared(tunnel string) bool {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return true
+	}
+	names := make([]string, 0, len(interfaces))
+	for _, i := range interfaces {
+		names = append(names, i.Name)
+	}
+	return forwardingShared(names, tunnel)
 }
 
 // forwardingShared reports whether one of the interfaces belongs to software

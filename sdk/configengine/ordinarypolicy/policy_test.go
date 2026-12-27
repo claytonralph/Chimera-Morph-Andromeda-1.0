@@ -133,7 +133,12 @@ func TestFullTunnelAdmission(t *testing.T) {
 			p.Peers[0].Routes = append(p.Peers[0].Routes, netip.MustParsePrefix("::/0"))
 		}},
 		{"hostname endpoint", func(p *Profile) { p.Peers[0].Endpoint = "vpn.example.org:51820" }},
-		{"IPv6 endpoint", func(p *Profile) { p.Peers[0].Endpoint = "[2001:db8::1]:51820" }},
+		{"IPv6 default, public tunnel address", func(p *Profile) {
+			p.Peers[0].Routes = append(p.Peers[0].Routes, netip.MustParsePrefix("::/0"))
+			p.Addresses = append(p.Addresses, netip.MustParsePrefix("2001:db8::2/64"))
+		}},
+		{"IPv6 tunnel only", func(p *Profile) { p.Addresses = []netip.Prefix{netip.MustParsePrefix("fd00:1::2/64")} }},
+		{"IPv4-mapped endpoint", func(p *Profile) { p.Peers[0].Endpoint = "[::ffff:198.51.100.1]:51820" }},
 		{"endpoint inside tunnel", func(p *Profile) { p.Peers[0].Endpoint = "10.77.0.9:51820" }},
 		{"public tunnel address", func(p *Profile) { p.Addresses = []netip.Prefix{netip.MustParsePrefix("198.18.0.2/24")} }},
 	} {
@@ -144,6 +149,13 @@ func TestFullTunnelAdmission(t *testing.T) {
 				t.Fatal("full tunnel admitted an unsupported profile")
 			}
 		})
+	}
+	p = full()
+	p.Peers[0].Endpoint = "[2001:db8::1]:51820"
+	p.Peers[0].Routes = append(p.Peers[0].Routes, netip.MustParsePrefix("::/0"))
+	p.Addresses = append(p.Addresses, netip.MustParsePrefix("fd00:1::2/64"))
+	if err := ValidateForeground(p); err != nil {
+		t.Fatal("full tunnel with IPv6 refused:", err)
 	}
 	p = full()
 	p.PQRequested = true

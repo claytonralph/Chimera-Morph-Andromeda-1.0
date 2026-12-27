@@ -58,12 +58,14 @@ type Status struct {
 	CoreInboundUncertainPackets uint64          "json:\"core_inbound_uncertain_packets\""
 	DNSNote                     string          "json:\"dns_note\""
 	FullTunnel                  bool            `json:"full_tunnel"`
-	VPNDNSConfigured            bool            `json:"vpn_dns_configured"`
-	ContinuousPQ                string          `json:"continuous_pq,omitempty"` // post-quantum key renewal: starting, active, renewing, recovering
-	PQRenewedAt                 string          `json:"pq_renewed_at,omitempty"`
-	PQRenewals                  uint64          `json:"pq_renewals,omitempty"`
-	KillSwitch                  bool            `json:"kill_switch"`
-	LastError                   string          "json:\"last_error\""
+	// IPv6 is what the full tunnel does with it: "tunnel" or "blocked".
+	IPv6             string `json:"ipv6,omitempty"`
+	VPNDNSConfigured bool   `json:"vpn_dns_configured"`
+	ContinuousPQ     string `json:"continuous_pq,omitempty"` // post-quantum key renewal: starting, active, renewing, recovering
+	PQRenewedAt      string `json:"pq_renewed_at,omitempty"`
+	PQRenewals       uint64 `json:"pq_renewals,omitempty"`
+	KillSwitch       bool   `json:"kill_switch"`
+	LastError        string "json:\"last_error\""
 	// Chimera Core readback (local evidence only, never remote delivery).
 	Modules           []ModuleStatus       `json:"modules,omitempty"`
 	ResearchStarted   uint64               `json:"research_started,omitempty"`

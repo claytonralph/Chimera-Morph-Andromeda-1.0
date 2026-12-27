@@ -25,6 +25,28 @@ func (cfg Config) RequestsFullTunnel() bool {
 	return false
 }
 
+// selectsIPv6Default reports an AllowedIPs entry of ::/0 or half of it.
+func (cfg Config) selectsIPv6Default() bool {
+	for _, p := range cfg.Peers {
+		for _, prefix := range p.AllowedIPs {
+			if prefix.Addr().Is6() && DefaultLikePrefix(prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// CarriesIPv6 reports whether a full tunnel takes IPv6 along: the peer routes
+// ::/0 and the device has an IPv6 address inside the tunnel. A full tunnel
+// without it blocks IPv6 outright.
+func (cfg Config) CarriesIPv6() bool {
+	if !cfg.selectsIPv6Default() || !cfg.RequestsFullTunnel() {
+		return false
+	}
+	return slices.ContainsFunc(cfg.Interface.Addresses, func(p netip.Prefix) bool { return p.Addr().Is6() })
+}
+
 func DefaultLikePrefix(p netip.Prefix) bool { return p.Bits() <= 1 }
 
 func (cfg Config) NetworkPlan(iface string) c.NetworkPlan {

@@ -14,6 +14,7 @@ import (
 // after joining another Wi-Fi they would still point at the old router.
 type WindowsServerRoutes struct {
 	servers  []netip.Addr
+	ipv6     bool
 	original WindowsPhysicalPath
 	current  WindowsPhysicalPath
 	router   WindowsPhysicalPath // the default route when they were made
@@ -22,10 +23,19 @@ type WindowsServerRoutes struct {
 // NewWindowsServerRoutes describes the routes ConfigureWindowsProtectedIPv4
 // installed for this plan, while the device's default route was router.
 func NewWindowsServerRoutes(p WindowsProtectedIPv4Plan, router WindowsPhysicalPath) *WindowsServerRoutes {
-	r := &WindowsServerRoutes{original: p.Physical, current: p.Physical, router: router}
+	return newWindowsServerRoutes(p.Endpoints, false, p.Physical, router)
+}
+
+// NewWindowsServerRoutes6 is the same for the server's IPv6 addresses.
+func NewWindowsServerRoutes6(p WindowsProtectedIPv4Plan, router WindowsPhysicalPath) *WindowsServerRoutes {
+	return newWindowsServerRoutes(p.Endpoints, true, p.Physical6, router)
+}
+
+func newWindowsServerRoutes(endpoints []WindowsTransportEndpoint, ipv6 bool, physical, router WindowsPhysicalPath) *WindowsServerRoutes {
+	r := &WindowsServerRoutes{ipv6: ipv6, original: physical, current: physical, router: router}
 	seen := map[netip.Addr]bool{}
-	for _, e := range p.Endpoints {
-		if !seen[e.IP] {
+	for _, e := range endpoints {
+		if e.IP.Is6() == ipv6 && !seen[e.IP] {
 			seen[e.IP] = true
 			r.servers = append(r.servers, e.IP)
 		}
@@ -51,10 +61,11 @@ func (r *WindowsServerRoutes) Target(router WindowsPhysicalPath) WindowsPhysical
 // not touched: it permits the server by address, whatever the interface. A
 // failure leaves Current unchanged, so the caller can try again.
 func (r *WindowsServerRoutes) Move(to WindowsPhysicalPath, run WindowsRunner) error {
-	if to == r.current {
+	if to == r.current || len(r.servers) == 0 {
+		r.current = to
 		return nil
 	}
-	if to != r.original && (to.Index == 0 || !to.NextHop.Is4() || to.NextHop.IsUnspecified()) {
+	if to != r.original && (to.Index == 0 || !to.NextHop.IsValid() || to.NextHop.Is6() != r.ipv6 || to.NextHop.IsUnspecified()) {
 		return errors.New("new physical path unconfirmed")
 	}
 	out, err := run(windowsServerRoutesScript(r.servers, r.original, r.current, to))
@@ -71,7 +82,8 @@ func (r *WindowsServerRoutes) Move(to WindowsPhysicalPath, run WindowsRunner) er
 // Restore puts the routes back where the full tunnel's own cleanup expects
 // them, or removes them if that network is gone.
 func (r *WindowsServerRoutes) Restore(run WindowsRunner) error {
-	if r.current == r.original {
+	if r.current == r.original || len(r.servers) == 0 {
+		r.current = r.original
 		return nil
 	}
 	out, err := run(windowsServerRoutesScript(r.servers, r.original, r.current, WindowsPhysicalPath{}))
@@ -90,7 +102,7 @@ func (r *WindowsServerRoutes) Restore(run WindowsRunner) error {
 func windowsServerRoutesScript(servers []netip.Addr, original, current, to WindowsPhysicalPath) string {
 	quoted := make([]string, len(servers))
 	for i, s := range servers {
-		quoted[i] = "'" + netip.PrefixFrom(s, 32).String() + "'"
+		quoted[i] = "'" + netip.PrefixFrom(s, s.BitLen()).String() + "'"
 	}
 	hop := ""
 	if to.Index != 0 {
