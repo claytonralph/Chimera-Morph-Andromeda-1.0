@@ -38,7 +38,12 @@ func currentNetworkIdentity() (gateway, mac string) {
 		break
 	}
 	if gw == "" || gw == "0.0.0.0" {
-		return "", ""
+		// A network can have IPv6 only.
+		b, err := os.ReadFile("/proc/net/ipv6_route")
+		if err != nil {
+			return "", ""
+		}
+		return ipv6Gateway(string(b)), ""
 	}
 	if a, err := os.Open("/proc/net/arp"); err == nil {
 		sc := bufio.NewScanner(a)
@@ -51,6 +56,23 @@ func currentNetworkIdentity() (gateway, mac string) {
 		_ = a.Close()
 	}
 	return iface + "/" + gw, mac
+}
+
+// ipv6Gateway finds the default router in /proc/net/ipv6_route. The tunnel's own
+// default route has none.
+func ipv6Gateway(table string) string {
+	for _, line := range strings.Split(table, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 10 || f[0] != strings.Repeat("0", 32) || f[1] != "00" || f[4] == strings.Repeat("0", 32) {
+			continue
+		}
+		raw, err := hex.DecodeString(f[4])
+		if err != nil || len(raw) != 16 {
+			continue
+		}
+		return f[9] + "/" + net.IP(raw).String()
+	}
+	return ""
 }
 
 // currentNetworkIdentitySupported reports whether currentNetworkIdentity can

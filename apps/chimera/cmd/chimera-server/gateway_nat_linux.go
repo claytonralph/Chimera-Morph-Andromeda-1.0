@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 )
 
 // Internet gateway (NAT) for VPN clients. Installs the reviewed ordinary
@@ -42,6 +43,19 @@ func gatewayPeers(cfg coreprofile.Config) []netip.Addr {
 	return out
 }
 
+// gatewayPeers6 lists the devices' IPv6 tunnel addresses.
+func gatewayPeers6(cfg coreprofile.Config) []netip.Addr {
+	var out []netip.Addr
+	for _, p := range cfg.Peers {
+		for _, prefix := range p.AllowedIPs {
+			if a := prefix.Addr(); prefix.Bits() == 128 && a.Is6() && a.IsPrivate() && !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
 func pqControlPort(cfg coreprofile.Config) uint16 {
 	if !cfg.Interface.ChimeraPQ {
 		return 0
@@ -68,11 +82,17 @@ func installGateway(cfg coreprofile.Config, tunnel, egress string, enduranceProb
 	if enduranceProbe {
 		ports = append(ports, enduranceProbePort)
 	}
-	cleanup, err := platform.AcquireOrdinaryIPv4Gateway(tunnel, egress, peers, ports...)
+	peers6 := gatewayPeers6(cfg)
+	cleanup, noIPv6, err := platform.AcquireOrdinaryGateway(tunnel, egress, peers, peers6, ports...)
 	if err != nil {
 		return nil, err
 	}
 	logGateway("Internet gateway active: %d client address(es) NAT through %s", len(peers), egress)
+	if noIPv6 != nil {
+		logGateway("IPv6 for the devices is off: %v", noIPv6)
+	} else if len(peers6) > 0 {
+		logGateway("IPv6 for %d device(s) through %s as well", len(peers6), egress)
+	}
 	// The gateway admits DNS from clients; answer it on the tunnel address.
 	var tunnelAddrs []netip.Addr
 	for _, p := range cfg.Interface.Addresses {

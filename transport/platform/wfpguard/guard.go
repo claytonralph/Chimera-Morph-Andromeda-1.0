@@ -23,6 +23,10 @@ import (
 // ErrInUse means a running Chimera process owns the kill switch.
 var ErrInUse = errors.New("another running Chimera owns the kill switch")
 
+// MaxEndpoints covers a server with four addresses: 17 direct endpoints and
+// three other transports on each.
+const MaxEndpoints = 68
+
 // Endpoint is one outer transport destination chimera.exe may reach.
 type Endpoint struct {
 	IP       netip.Addr
@@ -48,12 +52,12 @@ func (c Config) Validate() error {
 	if c.Program == "" {
 		return errors.New("transport program path required")
 	}
-	if len(c.Endpoints) == 0 || len(c.Endpoints) > 16 {
-		return errors.New("1 to 16 transport endpoints required")
+	if len(c.Endpoints) == 0 || len(c.Endpoints) > MaxEndpoints {
+		return fmt.Errorf("1 to %d transport endpoints required", MaxEndpoints)
 	}
 	for _, e := range c.Endpoints {
-		if !e.IP.Is4() || !e.IP.IsGlobalUnicast() {
-			return fmt.Errorf("transport endpoint %s must be a unicast IPv4 address", e.IP)
+		if !e.IP.IsGlobalUnicast() || e.IP.Is4In6() || e.IP.Zone() != "" {
+			return fmt.Errorf("transport endpoint %s must be a unicast address", e.IP)
 		}
 		if e.Port == 0 || (e.Protocol != "udp" && e.Protocol != "tcp") {
 			return fmt.Errorf("invalid transport endpoint %s/%s/%d", e.IP, e.Protocol, e.Port)

@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,8 @@ import (
 //  1. remove any stale Chimera barrier, routes and DNS left by a crash;
 //  2. install the fail-closed nftables barrier (only loopback, the tunnel and
 //     the exact outer transport endpoints may leave the host);
-//  3. route IPv4 through table 11806, with endpoint exceptions to main;
+//  3. route IPv4, and IPv6 when the profile carries it, through table 11806,
+//     with endpoint exceptions to main;
 //  4. point DNS at the profile's VPN resolvers (systemd-resolved if running,
 //     otherwise /etc/resolv.conf, restored on disconnect).
 // Disconnect reverses the order. If the process dies, the barrier stays in
@@ -150,7 +152,7 @@ func uplinkFor(ip netip.Addr) (string, error) {
 	var routes []struct {
 		Dev string `json:"dev"`
 	}
-	if err := json.Unmarshal([]byte(out), &routes); err != nil || len(routes) == 0 || routes[0].Dev == "" {
+	if err := json.Unmarshal([]byte(out), &routes); err != nil || len(routes) == 0 || routes[0].Dev == "" || routes[0].Dev == "lo" {
 		return "", fmt.Errorf("no physical route to transport endpoint %s", ip)
 	}
 	return routes[0].Dev, nil
@@ -176,7 +178,7 @@ func clearStaleFullTunnel(logf func(string, string, ...any)) error {
 		logf("WARN", "Restored resolv.conf left by an earlier session")
 	}
 	for _, fam := range []string{"-4", "-6"} {
-		for _, pref := range []int{ng.DefaultTunnelPriority, ng.DefaultTransportPriority} {
+		for _, pref := range []int{ng.DefaultTunnelPriority, ng.DefaultUnreachablePriority, ng.DefaultTransportPriority} {
 			for i := 0; i < 64; i++ {
 				if _, err := ipOutput(fam, "rule", "del", "pref", strconv.Itoa(pref)); err != nil {
 					break
@@ -357,27 +359,34 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 	if err := clearStaleFullTunnel(m.log); err != nil {
 		return nil, err
 	}
-	gc := ng.Config{Tunnel: iface, TransportUID: os.Geteuid(), RouteIPv4: true}
+	gc := ng.Config{Tunnel: iface, TransportUID: os.Geteuid(), RouteIPv4: true, RouteIPv6: carriesIPv6(cfg)}
 	seen := map[string]bool{}
+	host6 := hostHasIPv6(iface)
+	uplinks := map[netip.Addr]string{}
+	var noRoute error
 	for _, t := range fullTunnelTargets(cfg) {
 		ip, err := resolveTransportIP(t.host)
 		if err != nil {
 			return nil, err
 		}
-		if t.spare && !ip.Is4() {
-			m.log("INFO", "Full tunnel: spare endpoint %s skipped (the full tunnel carries IPv4 only)", t.host)
-			continue
-		}
-		if !ip.Is4() {
-			return nil, fmt.Errorf("full tunnel needs an IPv4 transport endpoint, got %s", ip)
+		if ip.Is6() && !host6 {
+			if t.spare {
+				continue // this computer has IPv6 turned off
+			}
+			return nil, fmt.Errorf("the server's address %s needs IPv6, which is turned off on this computer", ip)
 		}
 		port, err := strconv.Atoi(t.port)
 		if err != nil || port < 1 || port > 65535 {
 			return nil, fmt.Errorf("invalid transport port %q", t.port)
 		}
-		uplink, err := uplinkFor(ip)
-		if err != nil {
-			return nil, err
+		uplink, looked := uplinks[ip]
+		if !looked {
+			// A network can lead to only some of the server's addresses: most
+			// have no IPv6, some have nothing else. followUplink looks again.
+			if uplink, err = uplinkFor(ip); err != nil {
+				noRoute, uplink = err, ""
+			}
+			uplinks[ip] = uplink
 		}
 		key := fmt.Sprintf("%s/%d/%s/%s", ip, port, t.protocol, uplink)
 		if seen[key] {
@@ -388,6 +397,9 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 	}
 	if len(gc.Endpoints) == 0 {
 		return nil, errors.New("full tunnel requires at least one outer transport endpoint")
+	}
+	if !slices.ContainsFunc(gc.Endpoints, func(e ng.Endpoint) bool { return e.Uplink != "" }) {
+		return nil, noRoute
 	}
 	for _, d := range cfg.Interface.DNS {
 		if d.Is4() {
@@ -431,8 +443,8 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 			return nil, errors.Join(fmt.Errorf("VPN DNS: %w", err), o.close())
 		}
 	}
-	m.log("INFO", "Full tunnel active on %s: kill switch on, IPv4 default via VPN, IPv6 blocked, %d transport exception(s), DNS %s",
-		iface, len(gc.Endpoints), dnsSummary(gc))
+	m.log("INFO", "Full tunnel active on %s: kill switch on, IPv4 default via VPN, %s, %d transport exception(s), DNS %s",
+		iface, ipv6Note(cfg), len(gc.Endpoints), dnsSummary(gc))
 	o.stop, o.done = make(chan struct{}), make(chan struct{})
 	go o.followUplink(m, cfg)
 	return o.close, nil
@@ -446,6 +458,7 @@ func (o *fullTunnelOwner) followUplink(m *Manager, vpn Config) {
 	defer close(o.done)
 	t := time.NewTicker(3 * time.Second)
 	defer t.Stop()
+	broken := false
 	for {
 		select {
 		case <-o.stop:
@@ -454,28 +467,42 @@ func (o *fullTunnelOwner) followUplink(m *Manager, vpn Config) {
 		}
 		next := o.cfg
 		next.Endpoints = append([]ng.Endpoint(nil), o.cfg.Endpoints...)
-		changed := false
+		changed, moved := false, false
+		leads := map[string]string{} // each look starts a program, and an address has many ports
 		for i, e := range next.Endpoints {
 			ip, err := netip.ParseAddr(e.IP)
 			if err != nil {
 				continue
 			}
-			up, err := uplinkFor(ip)
-			if err != nil || up == e.Uplink || up == o.cfg.Tunnel || up == "lo" {
+			up, looked := leads[e.IP]
+			if !looked {
+				up, _ = uplinkFor(ip) // "" while no network leads there
+				leads[e.IP] = up
+			}
+			if up == "" || up == e.Uplink || up == o.cfg.Tunnel || up == "lo" {
 				continue
 			}
 			next.Endpoints[i].Uplink = up
 			changed = true
+			moved = moved || e.Uplink != ""
 		}
 		if !changed {
 			continue
 		}
 		if err := o.replaceGuard(next); err != nil {
-			m.log("WARN", "Mobility: network changed but the kill switch could not follow: %v", err)
+			if !broken {
+				m.log("WARN", "Mobility: network changed but the kill switch could not follow: %v", err)
+			}
+			broken = true
 			continue
 		}
-		m.log("INFO", "Mobility: network changed; kill switch now permits the server via %s", next.Endpoints[0].Uplink)
+		broken = false
 		o.cfg = next
+		if !moved {
+			m.log("INFO", "Another address of the server can be reached now")
+			continue
+		}
+		m.log("INFO", "Mobility: network changed; the kill switch follows it")
 		m.rebindAfterRoam(vpn)
 	}
 }

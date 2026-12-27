@@ -6,7 +6,10 @@ package awgadapter
 
 import (
 	"fmt"
+	"net/netip"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 var (
@@ -38,11 +41,45 @@ func currentNetworkIdentity() (gateway, mac string) {
 	if procGetIpForwardTable.Find() != nil || procGetIpNetTable.Find() != nil {
 		return "", ""
 	}
-	r, ok := parseDefaultRoute(ipHelperTable(procGetIpForwardTable))
+	r, ok := defaultRoute4()
 	if !ok {
+		// A network can have IPv6 only.
+		if r, ok = defaultRoute6(); ok {
+			return fmt.Sprintf("if%d/%s", r.ifIndex, r.gateway), ""
+		}
 		return "", ""
 	}
 	return fmt.Sprintf("if%d/%s", r.ifIndex, r.gateway), parseNeighbourMAC(ipHelperTable(procGetIpNetTable), r.ifIndex, r.gateway)
+}
+
+// defaultRoute6 is the IPv6 default router with the lowest metric. The tunnel
+// has none: its routes are two halves without a router.
+func defaultRoute6() (defaultRoute, bool) {
+	var table *windows.MibIpForwardTable2
+	if windows.GetIpForwardTable2(windows.AF_INET6, &table) != nil || table == nil {
+		return defaultRoute{}, false
+	}
+	defer windows.FreeMibTable(unsafe.Pointer(table))
+	best, found := defaultRoute{}, false
+	for _, row := range table.Rows() {
+		if row.DestinationPrefix.PrefixLength != 0 || row.NextHop.Family != windows.AF_INET6 {
+			continue
+		}
+		gw := netip.AddrFrom16((*windows.RawSockaddrInet6)(unsafe.Pointer(&row.NextHop)).Addr)
+		if gw.IsUnspecified() {
+			continue
+		}
+		// Windows prefers the lowest sum of both; the IPv4 table has it added up.
+		metric := row.Metric
+		ifi := windows.MibIpInterfaceRow{Family: windows.AF_INET6, InterfaceIndex: row.InterfaceIndex}
+		if windows.GetIpInterfaceEntry(&ifi) == nil {
+			metric += ifi.Metric
+		}
+		if !found || metric < best.metric {
+			best, found = defaultRoute{ifIndex: row.InterfaceIndex, gateway: gw, metric: metric}, true
+		}
+	}
+	return best, found
 }
 
 // currentNetworkIdentitySupported reports whether currentNetworkIdentity can

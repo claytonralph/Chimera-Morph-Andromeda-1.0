@@ -10,7 +10,8 @@ scratch="$(mktemp -d)"
 trap 'rm -rf -- "$scratch"' EXIT
 root="$scratch/root"; mkdir "$root"
 go build -o "$scratch/chimera-server" ./apps/chimera/cmd/chimera-server
-setup() { CHIMERA_RANDOM_PORT=20001 CHIMERA_ROOT="$root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6=2001:db8::7 CHIMERA_EGRESS=eth0 bash deploy/linux/chimera-setup.sh "$@"; }
+six=2001:db8::7  # the server's own IPv6 address; empty: none
+setup() { CHIMERA_RANDOM_PORT=20001 CHIMERA_ROOT="$root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6="$six" CHIMERA_EGRESS=eth0 bash deploy/linux/chimera-setup.sh "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 mode() { stat -c %a "$1"; }
 # awg_lines FILE: the AmneziaWG settings in FILE's [Interface], in order.
@@ -32,6 +33,23 @@ check_obfuscation() {
   done
 }
 
+# Every device has the same number in its IPv4 and its IPv6 tunnel address, and
+# the server admits exactly these.
+check_ipv6() {
+  local conf="$root/etc/chimera" net f n
+  net="$(sed -n 's/^TUNNEL_V6=//p' "$conf/setup.env")"
+  [[ "$net" =~ ^fd[0-9a-f]{2}:[0-9a-f]{4}:[0-9a-f]{4}:1$ ]] || fail "tunnel IPv6 network '$net'"
+  grep -qx "Address = 10.203.71.1/24, $net::1/64" "$conf/server.conf" || fail "server IPv6 address"
+  for f in "$conf"/clients/*.conf; do
+    n="$(sed -n 's#^Address = 10\.203\.71\.\([0-9]*\)/24.*#\1#p' "$f")"
+    grep -qx "Address = 10.203.71.$n/24, $net::$(printf %x "$n")/64" "$f" || fail "IPv6 address in $f"
+    grep -qx "AllowedIPs = 10.203.71.$n/32, $net::$(printf %x "$n")/128" "$conf/server.conf" || fail "server does not admit the IPv6 address of $f"
+    grep -q '^EndpointPool = .*\[2001:db8::7\]:51820' "$f" || fail "no IPv6 address of the server in $f"
+  done
+  [[ "$(grep -c '^AllowedIPs' "$conf/server.conf")" == "$(find "$conf/clients" -name '*.conf' | wc -l)" ]] || fail "peers and profiles differ"
+  if grep -q '^ChimeraAutopilot = on' "$conf/server.conf"; then grep -qx 'AutopilotTLS = \[::\]:443' "$conf/server.conf" || fail "transports do not listen on IPv6"; fi
+}
+
 # Split tunnel first: only the server's tunnel address, IPv6 spares offered.
 setup --binary "$scratch/chimera-server" --split-tunnel > /dev/null
 c1="$root/etc/chimera/clients/client1.conf"
@@ -45,7 +63,8 @@ setup uninstall --purge >/dev/null
 # Default: full tunnel.
 setup --binary "$scratch/chimera-server" > "$scratch/install.log"
 dropin="$root/etc/systemd/system/chimera-server.service.d/10-chimera-setup.conf"
-grep -qx 'AllowedIPs = 0.0.0.0/0' "$c1" || fail "full tunnel AllowedIPs"
+grep -qx 'AllowedIPs = 0.0.0.0/0, ::/0' "$c1" || fail "full tunnel AllowedIPs"
+check_ipv6
 grep -qx 'DNS = 10.203.71.1' "$c1" || fail "full tunnel DNS"
 grep -qx 'ExecStart=/usr/local/sbin/chimera-server --config /etc/chimera/server.conf --interface chimera0 --gateway eth0 --endurance-probe' "$dropin" || fail "gateway ExecStart"
 grep -qx 'ExecStart=' "$dropin" || fail "ExecStart reset"
@@ -56,7 +75,7 @@ grep -q 'delete table inet chimera_ordinary_gateway' "$dropin" || fail "stale ga
 [[ $(mode "$root/etc/chimera") == 700 ]] || fail "config directory not private"
 [[ $(mode "$root/etc/systemd/system/chimera-server.service.d/10-chimera-setup.conf") == 644 ]] || fail "drop-in mode"
 grep -qx 'Endpoint = 203.0.113.7:51820' "$c1" || fail "primary endpoint"
-grep -qx 'EndpointPool = 203.0.113.7:4500,203.0.113.7:3478,203.0.113.7:20001' "$c1" || fail "full tunnel endpoint pool (IPv4 spares only)"
+grep -qx 'EndpointPool = 203.0.113.7:4500,203.0.113.7:3478,203.0.113.7:20001,\[2001:db8::7\]:51820,\[2001:db8::7\]:4500,\[2001:db8::7\]:3478,\[2001:db8::7\]:20001' "$c1" || fail "full tunnel endpoint pool"
 # Autopilot: client transports and credentials, server listeners, firewall.
 grep -qx 'ChimeraAutopilot = on' "$c1" || fail "client Autopilot"
 grep -qx 'AutopilotQUIC = 203.0.113.7:8443' "$c1" || fail "client QUIC transport"
@@ -70,8 +89,8 @@ grep -q '^AutopilotSiteKey' "$c1" && fail "website key leaked into a client prof
 grep -q '^AutopilotKey = ' "$c1" || fail "client certificate key"
 grep -q 'autopilot-pin' "$c1" && fail "pin comment leaked into the profile"
 srv="$root/etc/chimera/server.conf"
-grep -qx 'AutopilotQUIC = 0.0.0.0:8443' "$srv" || fail "server QUIC listener"
-grep -qx 'AutopilotTLS = 0.0.0.0:443' "$srv" || fail "server TLS listener"
+grep -qx 'AutopilotQUIC = \[::\]:8443' "$srv" || fail "server QUIC listener"
+grep -qx 'AutopilotTLS = \[::\]:443' "$srv" || fail "server TLS listener"
 grep -q '^AutopilotSiteKey = ' "$srv" || fail "server website key"
 grep -qx "AutopilotSiteDir = $root/etc/chimera/site" "$srv" || fail "server website folder"
 [[ -s "$root/etc/chimera/site/index.html" ]] || fail "website not generated"
@@ -109,8 +128,9 @@ psk2="$(sed -n 's/^PresharedKey = //p' "$root/etc/chimera/clients/laptop.conf")"
 [[ ${#psk2} == 44 && "$psk2" != "$psk1" ]] || fail "second device preshared key not distinct"
 if [[ $(grep -c "^PresharedKey = " "$srv") != 2 ]] || ! grep -qx "PresharedKey = $psk2" "$srv"; then fail "second device preshared key not enrolled"; fi
 grep -qx 'ChimeraPQ = true' "$root/etc/chimera/clients/laptop.conf" || fail "second device post-quantum settings"
-grep -qx 'Address = 10.203.71.3/24' "$root/etc/chimera/clients/laptop.conf" || fail "second client address"
-grep -qx 'AllowedIPs = 0.0.0.0/0' "$root/etc/chimera/clients/laptop.conf" || fail "add-client keeps full tunnel"
+grep -q "^Address = 10.203.71.3/24, " "$root/etc/chimera/clients/laptop.conf" || fail "second client address"
+grep -qx 'AllowedIPs = 0.0.0.0/0, ::/0' "$root/etc/chimera/clients/laptop.conf" || fail "add-client keeps full tunnel"
+check_ipv6
 [[ $(grep -c '^\[Peer\]' "$root/etc/chimera/server.conf") == 2 ]] || fail "second peer not enrolled"
 "$scratch/chimera-server" --config "$root/etc/chimera/server.conf" --check >/dev/null || fail "config check after add-client"
 "$scratch/chimera-server" --config "$root/etc/chimera/clients/laptop.conf" --check >/dev/null || fail "second client profile rejected"
@@ -202,6 +222,7 @@ grep -q '^ChimeraAutopilot' "$c1" && fail "DNS endpoint must not get Autopilot"
 setup uninstall --purge >/dev/null
 
 # Several server addresses: named at install, or added later.
+six=""
 pool='EndpointPool = 203.0.113.7:4500,203.0.113.7:3478,203.0.113.7:20001,203.0.113.8:51820,203.0.113.8:4500,203.0.113.8:3478,203.0.113.8:20001'
 setup --binary "$scratch/chimera-server" --extra-addresses 203.0.113.8 > /dev/null
 grep -qx "$pool" "$c1" || fail "extra address at install"
@@ -216,6 +237,46 @@ setup add-address 300.1.1.1 >/dev/null 2>&1 && fail "an invalid address was adde
 setup add-client phone > /dev/null
 grep -qx "$pool" "$root/etc/chimera/clients/phone.conf" || fail "a new device does not get the extra address"
 "$scratch/chimera-server" --config "$c1" --check >/dev/null || fail "profile with an extra address rejected"
+setup uninstall --purge >/dev/null
+
+# A server without IPv6, and one where it is not wanted.
+six=""
+setup --binary "$scratch/chimera-server" > /dev/null
+grep -qx 'AllowedIPs = 0.0.0.0/0' "$c1" || fail "IPv4 server offers IPv6"
+grep -q '::' "$c1" "$root/etc/chimera/server.conf" && fail "IPv4 server mentions IPv6"
+grep -qx 'AutopilotTLS = 0.0.0.0:443' "$root/etc/chimera/server.conf" || fail "IPv4 server listens on IPv6"
+setup enable-ipv6 >/dev/null 2>&1 && fail "enable-ipv6 without IPv6"
+setup add-client phone > /dev/null
+old1="$(cat "$c1")"
+# The server gets IPv6 later: the devices keep keys and addresses.
+six=2001:db8::7
+setup enable-ipv6 > "$scratch/six.log" || fail "enable-ipv6"
+grep -q "show-client" "$scratch/six.log" || fail "enable-ipv6 does not say to import the profiles"
+check_ipv6
+[[ "$(grep -E '^(PrivateKey|PresharedKey|PublicKey|S1|AutopilotCert) =' <<<"$old1")" == "$(grep -E '^(PrivateKey|PresharedKey|PublicKey|S1|AutopilotCert) =' "$c1")" ]] || fail "enable-ipv6 changed a key"
+for c in "$root/etc/chimera/server.conf" "$root/etc/chimera/clients/"*.conf; do
+  "$scratch/chimera-server" --config "$c" --check >/dev/null || fail "enable-ipv6 file $c rejected"
+  [[ $(mode "$c") == 600 ]] || fail "enable-ipv6 file $c not private"
+done
+[[ -z "$(find "$root/etc/chimera" -name '*.next' -o -name '*.v6*' -o -name '*.plain*')" ]] || fail "enable-ipv6 left temporary files"
+grep -q 'IPv6:         carried' <<<"$(setup status)" || fail "status IPv6"
+setup enable-ipv6 >/dev/null 2>&1 && fail "enable-ipv6 ran twice"
+setup add-client tablet > /dev/null
+check_ipv6
+grep -q '^TUNNEL_V6=fd' "$root/etc/chimera/firewall.sh" || fail "firewall exceptions without IPv6"
+setup uninstall --purge >/dev/null
+setup --binary "$scratch/chimera-server" --no-ipv6 > /dev/null
+grep -qx 'AllowedIPs = 0.0.0.0/0' "$c1" || fail "--no-ipv6"
+setup update --binary "$scratch/chimera-server" > /dev/null || fail "update after --no-ipv6"
+grep -qx 'AllowedIPs = 0.0.0.0/0' "$c1" || fail "update turned IPv6 on against --no-ipv6"
+setup uninstall --purge >/dev/null
+# An update turns it on by itself.
+six=""
+setup --binary "$scratch/chimera-server" > /dev/null
+sed -i -E '/^(IPV6|TUNNEL_V6)/d' "$root/etc/chimera/setup.env"
+six=2001:db8::7
+setup update --binary "$scratch/chimera-server" > /dev/null || fail "update to IPv6"
+check_ipv6
 setup uninstall --purge >/dev/null
 
 # Updating keeps every key and profile, and brings what an install from
@@ -242,4 +303,20 @@ setup uninstall --purge >/dev/null
 [[ -z "$(find "$root" -type f)" ]] || fail "purge left files after an update"
 setup update >/dev/null 2>&1 && fail "update without an install accepted"
 setup check --fix >/dev/null 2>&1 && fail "check --fix without an install accepted"
+
+# A temporary IPv6 address changes every day, so profiles get the lasting one.
+cat > "$scratch/ip" <<'IP'
+#!/bin/sh
+case "$*" in
+  *"route get"*) echo "2606:4700:4700::1111 from :: via fe80::1 dev eth0 src $SRC metric 100 pref medium";;
+  *"addr show"*) printf '%s\n' '2: eth0    inet6 2001:db8:1::beef/64 scope global temporary dynamic \       valid_lft 600sec' \
+    '2: eth0    inet6 2001:db8:1::dead/64 scope global deprecated dynamic mngtmpaddr \       valid_lft 600sec' \
+    '2: eth0    inet6 2001:db8:1::a/64 scope global dynamic mngtmpaddr \       valid_lft 600sec' '3: wg0    inet6 fd00::1/64 scope global \       valid_lft forever';;
+esac
+IP
+chmod +x "$scratch/ip"
+found() { SRC="$1" PATH="$scratch:$PATH" bash -c 'set -euo pipefail; eval "$(sed -n "/^find_public_v6()/,/^}/p" deploy/linux/chimera-setup.sh)"; find_public_v6; echo "$PUBLIC_V6"'; }
+[[ "$(found 2001:db8:1::beef)" == 2001:db8:1::a ]] || fail "a temporary IPv6 address was chosen"
+[[ "$(found 2001:db8:1::a)" == 2001:db8:1::a && "$(found 2001:db8:1::c)" == 2001:db8:1::c ]] || fail "a lasting IPv6 address was changed"
+[[ -z "$(found fd00::1)" ]] || fail "a private address was taken for a public one"
 echo "server setup script: all checks passed"

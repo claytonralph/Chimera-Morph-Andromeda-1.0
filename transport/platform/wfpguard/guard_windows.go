@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"runtime"
 	"strings"
@@ -32,9 +33,9 @@ var (
 	filterKeys  = windows.GUID{Data1: 0x0140216f, Data2: 0xea53, Data3: 0x45a7, Data4: [8]byte{0x9d, 0x11, 0x4d, 0xac, 0x29, 0x51, 0x62, 0xcc}}
 )
 
-// maxFilters bounds the filter key range; one guard uses about 50 (two per
-// endpoint, at most 16 endpoints, plus the fixed rules).
-const maxFilters = 128
+// maxFilters bounds the filter key range: two per endpoint, and the fixed
+// rules, which are fewer than 40.
+const maxFilters = 2*MaxEndpoints + 40
 
 // filterKey is the fixed key of the n-th filter.
 func filterKey(n int) windows.GUID {
@@ -434,12 +435,20 @@ func permitTransport(session uintptr, bo *baseObjects, weight uint8, c Config) e
 		if strings.EqualFold(e.Protocol, "tcp") {
 			proto = cIPPROTO_TCP
 		}
-		a4 := e.IP.As4()
+		// The filter holds a pointer to an IPv6 address, the address of IPv4.
+		a16 := &wtFwpByteArray16{e.IP.As16()}
+		remote := wtFwpConditionValue0{_type: cFWP_BYTE_ARRAY16_TYPE, value: uintptr(unsafe.Pointer(a16))}
+		outbound, inbound := cFWPM_LAYER_ALE_AUTH_CONNECT_V6, cFWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6
+		if e.IP.Is4() {
+			a4 := e.IP.As4()
+			remote = wtFwpConditionValue0{_type: cFWP_UINT32, value: uintptr(binary.BigEndian.Uint32(a4[:]))}
+			outbound, inbound = cFWPM_LAYER_ALE_AUTH_CONNECT_V4, cFWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4
+		}
 		conditions := [4]wtFwpmFilterCondition0{
 			{fieldKey: cFWPM_CONDITION_ALE_APP_ID, matchType: cFWP_MATCH_EQUAL,
 				conditionValue: wtFwpConditionValue0{_type: cFWP_BYTE_BLOB_TYPE, value: uintptr(unsafe.Pointer(appID))}},
 			{fieldKey: cFWPM_CONDITION_IP_REMOTE_ADDRESS, matchType: cFWP_MATCH_EQUAL,
-				conditionValue: wtFwpConditionValue0{_type: cFWP_UINT32, value: uintptr(binary.BigEndian.Uint32(a4[:]))}},
+				conditionValue: remote},
 			{fieldKey: cFWPM_CONDITION_IP_REMOTE_PORT, matchType: cFWP_MATCH_EQUAL,
 				conditionValue: wtFwpConditionValue0{_type: cFWP_UINT16, value: uintptr(e.Port)}},
 			{fieldKey: cFWPM_CONDITION_IP_PROTOCOL, matchType: cFWP_MATCH_EQUAL,
@@ -449,10 +458,10 @@ func permitTransport(session uintptr, bo *baseObjects, weight uint8, c Config) e
 			key  windows.GUID
 			name string
 		}{
-			{cFWPM_LAYER_ALE_AUTH_CONNECT_V4, "outbound"},
-			{cFWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, "inbound"},
+			{outbound, "outbound"},
+			{inbound, "inbound"},
 		} {
-			display, err := displayData(fmt.Sprintf("Permit Chimera transport %s %s:%d/%s", layer.name, e.IP, e.Port, e.Protocol), "")
+			display, err := displayData(fmt.Sprintf("Permit Chimera transport %s %s/%s", layer.name, netip.AddrPortFrom(e.IP, e.Port), e.Protocol), "")
 			if err != nil {
 				return err
 			}
@@ -473,6 +482,7 @@ func permitTransport(session uintptr, bo *baseObjects, weight uint8, c Config) e
 			}
 		}
 		runtime.KeepAlive(conditions)
+		runtime.KeepAlive(a16)
 	}
 	return nil
 }

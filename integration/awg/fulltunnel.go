@@ -29,13 +29,16 @@ func resolveTransportIP(host string) (netip.Addr, error) {
 	defer cancel()
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
 	if err != nil || len(ips) == 0 {
+		ips, err = net.DefaultResolver.LookupNetIP(ctx, "ip6", host)
+	}
+	if err != nil || len(ips) == 0 {
 		return netip.Addr{}, fmt.Errorf("cannot resolve transport host %q before enabling the kill switch", host)
 	}
 	return ips[0].Unmap(), nil
 }
 
 // windowsFullTunnelEndpoints resolves the outer transport destinations to
-// literal IPv4 addresses BEFORE the barrier blocks host DNS. The Windows owner
+// literal addresses BEFORE the barrier blocks host DNS. The Windows owner
 // supports the in-process direct transport only: managed carriers run as
 // separate executables that the firewall allowlist does not cover.
 func windowsFullTunnelEndpoints(cfg Config, resolve func(string) (netip.Addr, error)) ([]platform.WindowsTransportEndpoint, []netip.Addr, error) {
@@ -48,12 +51,6 @@ func windowsFullTunnelEndpoints(cfg Config, resolve func(string) (netip.Addr, er
 		ip, err := resolve(t.host)
 		if err != nil {
 			return nil, nil, err
-		}
-		if t.spare && !ip.Is4() {
-			continue
-		}
-		if !ip.Is4() {
-			return nil, nil, fmt.Errorf("full tunnel needs an IPv4 transport endpoint, got %s", ip)
 		}
 		port, err := strconv.Atoi(t.port)
 		if err != nil || port < 1 || port > 65535 {
@@ -88,14 +85,14 @@ func fullTunnelRequested(cfg Config) bool { return profile.ProfileRequestsFullTu
 // Do not allocate native Windows resources for a default-route client when
 // no protected full-tunnel owner exists. Preserve the existing Linux and
 // separately preconfigured ownership paths. When the owner is installed, the
-// profile must still be one it can protect (direct IPv4 transport).
+// profile must still be one it can protect (direct transport).
 func validateNativeFullTunnelPlatform(goos string, preconfigured bool, cfg Config) error {
 	if goos == "windows" && !preconfigured && cfg.Interface.Carrier.Role != "server" && fullTunnelRequested(cfg) {
 		if !windowsFullTunnelOwnerAvailable() {
-			return errors.New("Windows IPv4 full tunnel unavailable: no kill switch owner (Windows Filtering Platform unavailable and Set-ChimeraLockdown.ps1 not installed beside chimera.exe)")
+			return errors.New("Windows full tunnel unavailable: no kill switch owner (Windows Filtering Platform unavailable and Set-ChimeraLockdown.ps1 not installed beside chimera.exe)")
 		}
 		if m := cfg.Interface.Carrier.Mode; m != "" && m != "direct" {
-			return fmt.Errorf("Windows IPv4 full tunnel supports the direct transport only (carrier %q)", m)
+			return fmt.Errorf("Windows full tunnel supports the direct transport only (carrier %q)", m)
 		}
 	}
 	return nil
@@ -109,8 +106,8 @@ type transportTarget struct {
 	port     string
 	protocol string
 	// spare marks an EndpointPool entry: the kill switch must let the client
-	// reach it so mobility can fail over, but a spare the IPv4-only full
-	// tunnel cannot carry (an IPv6 literal) is skipped instead of failing.
+	// reach it so mobility can fail over, but a computer without IPv6 skips an
+	// IPv6 spare instead of failing.
 	spare bool
 }
 

@@ -28,11 +28,11 @@ func TestFullTunnelKillSwitchAdmitsSpareEndpoints(t *testing.T) {
 	}
 	resolve := func(h string) (netip.Addr, error) { return netip.ParseAddr(h) }
 	eps, _, err := windowsFullTunnelEndpoints(cfg, resolve)
-	if err != nil || len(eps) != 2 {
-		t.Fatalf("Windows kill switch endpoints %+v %v (IPv6 spare must be skipped, IPv4 spare kept)", eps, err)
+	if err != nil || len(eps) != 3 {
+		t.Fatalf("Windows kill switch endpoints %+v %v", eps, err)
 	}
 	cfg.Peers[0].Endpoint = "[2001:db8::1]:51820"
-	if _, _, err := windowsFullTunnelEndpoints(cfg, resolve); err == nil {
-		t.Fatal("an IPv6 primary endpoint must still be refused")
+	if eps, _, err := windowsFullTunnelEndpoints(cfg, resolve); err != nil || !eps[0].IP.Is6() {
+		t.Fatalf("an IPv6 server address was refused: %+v %v", eps, err)
 	}
 }

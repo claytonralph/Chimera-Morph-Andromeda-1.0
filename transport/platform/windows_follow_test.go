@@ -71,3 +71,21 @@ func TestWindowsServerRoutesOffTheDefaultRouterStay(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsServerRoutesPickUpIPv6Later(t *testing.T) {
+	plan := WindowsProtectedIPv4Plan{Endpoints: []WindowsTransportEndpoint{
+		{IP: netip.MustParseAddr("198.51.100.10"), Port: 443, Protocol: "tcp"}, {IP: netip.MustParseAddr("2001:db8::10"), Port: 443, Protocol: "tcp"}}}
+	r := NewWindowsServerRoutes6(plan, WindowsPhysicalPath{}) // no IPv6 network yet
+	var last string
+	run := func(s string) (string, error) { last = s; return "MOVED", nil }
+	to := WindowsPhysicalPath{Alias: "Wi-Fi", NextHop: netip.MustParseAddr("fe80::1"), Index: 7}
+	if r.Move(WindowsPhysicalPath{Alias: "Wi-Fi", NextHop: netip.MustParseAddr("192.168.1.1"), Index: 7}, run) == nil {
+		t.Fatal("moved IPv6 routes to an IPv4 router")
+	}
+	if err := r.Move(r.Target(to), run); err != nil || !strings.Contains(last, "'2001:db8::10/128'") || strings.Contains(last, "198.51.100.10") {
+		t.Fatalf("%v\n%s", err, last)
+	}
+	if err := r.Restore(run); err != nil || !strings.Contains(last, "$hop = ''") {
+		t.Fatalf("restore: %v", err)
+	}
+}

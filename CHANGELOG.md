@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.8
+
+IPv6 goes through the VPN, and the VPN works over IPv6.
+
+- New: **IPv6 inside the tunnel**. On a server with IPv6, devices reach IPv6 websites and services through the VPN. Before, IPv6 was only blocked. The kill switch covers both, and the server is what websites see.
+- New: **reach the server over IPv6**. If a network blocks or loses the server's IPv4 address, the running session moves to IPv6 within seconds, and back. Networks that have IPv6 only work too, and IPv4 websites open through them.
+- A new server turns IPv6 on by itself, and so does `update` on an existing one, if the server has IPv6. `enable-ipv6` does it later; `--no-ipv6` leaves it off.
+- **A device needs app 1.0.8 and its new profile for IPv6** (`show-client NAME`). Existing profiles go on working with IPv4, and IPv6 stays blocked on those devices, as before.
+- The app says what happens to IPv6: through the VPN, or blocked.
+- Devices get private IPv6 addresses, so websites that offer both IPv4 and IPv6 are mostly still opened over IPv4. That is how systems choose; nothing is lost by it.
+- A server that has IPv6 only is still not supported: setup needs a public IPv4 address.
+- Linux: the app starts far fewer helper programs to watch the network while it is connected.
+- Fix the VPN not connecting for several minutes after OFF was pressed at the very moment a post-quantum key was being renewed, on a slow connection. This has been possible since keys are renewed.
+- Windows: fix ON failing with a server that offers three addresses. The kill switch accepted 16 ways to reach a server; it now takes as many as a profile can name.
+- Works with servers and apps from 1.0.3 on.
+
 ## 1.0.7
 
 Hides traffic patterns, sets servers up from the app, and starts with the computer.

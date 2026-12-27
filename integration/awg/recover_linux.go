@@ -59,7 +59,7 @@ func RecoverHost(logf func(string, string, ...any)) error {
 			pref, rest, ok := strings.Cut(line, ":")
 			// Chimera's own rules: all traffic into its table, and the
 			// exceptions for each server address.
-			transport := strings.TrimSpace(pref) == strconv.Itoa(ng.DefaultTransportPriority) && strings.Contains(rest, " to ")
+			transport := (strings.TrimSpace(pref) == strconv.Itoa(ng.DefaultTransportPriority) || strings.TrimSpace(pref) == strconv.Itoa(ng.DefaultUnreachablePriority)) && strings.Contains(rest, " to ")
 			if !ok || !transport && !strings.Contains(rest, "lookup "+table) {
 				continue
 			}

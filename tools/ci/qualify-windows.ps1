@@ -111,11 +111,17 @@ try {
     $Session = Start-App 'app'
     $Status = Invoke-App $Session '/api/connect' $Connect
     Check 'ON starts a full tunnel with the kill switch' ($Status.full_tunnel -and $Status.kill_switch) "full_tunnel=$($Status.full_tunnel) kill_switch=$($Status.kill_switch) dns=$($Status.vpn_dns_configured)"
+    # Every IPv6 packet goes into the tunnel, whether this machine has an IPv6
+    # network or not.
+    $Six = @(Get-NetRoute -PolicyStore ActiveStore -AddressFamily IPv6 | Where-Object DestinationPrefix -In '::/1', '8000::/1')
+    $Six += @(Get-NetIPAddress -InterfaceIndex $Six[0].InterfaceIndex -AddressFamily IPv6 -ErrorAction SilentlyContinue | Where-Object IPAddress -Like 'fd*')
+    Check 'IPv6 goes into the tunnel as well' ($Status.ipv6 -eq 'tunnel' -and $Six.Count -eq 3) "$($Status.ipv6): $(($Six | ForEach-Object { $_.DestinationPrefix, $_.IPAddress } | Where-Object { $_ }) -join ', ')"
     Check 'tunnel adapter exists' ([bool](Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match 'Wintun|Chimera|WireGuard|Amnezia' -or $_.Name -match 'Chimera' }))
     Check 'kill switch blocks the internet while the server is unreachable' (-not (Test-Internet) -and -not (Test-Internet))
     Save-Log $Session 'app-log-connected'
     $null = Invoke-App $Session '/api/disconnect' @{}
     Check 'OFF restores the internet' (Wait-Internet $true 30)
+    Check 'OFF removes the IPv6 routes' (@(Get-NetRoute -PolicyStore ActiveStore -AddressFamily IPv6 | Where-Object DestinationPrefix -In '::/1', '8000::/1').Count -eq 0)
 
     # Joining another network while connected, and coming back.
     $ServerAddress = [regex]::Match($Connect.config, '(?m)^Endpoint\s*=\s*([\d.]+):').Groups[1].Value

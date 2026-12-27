@@ -223,6 +223,9 @@ type autopilotBind struct {
 	mu      sync.RWMutex
 	carrier bool
 	allowed map[uint16]bool
+	// reach keeps packets for an IPv6 server address out of the tunnel itself
+	// when the device loses that network (nil: not asked).
+	reach *pathReach
 }
 
 func newAutopilotBind(base awgconn.Bind) *autopilotBind { return &autopilotBind{Bind: base} }
@@ -276,6 +279,11 @@ func (b *autopilotBind) ParseEndpoint(raw string) (awgconn.Endpoint, error) {
 func (b *autopilotBind) Send(bufs [][]byte, ep awgconn.Endpoint) error {
 	if !b.allows(ep) {
 		return errors.New("Autopilot refuses a send outside the active transport")
+	}
+	if b.reach != nil {
+		if to, err := netip.ParseAddrPort(ep.DstToString()); err == nil && to.Addr().Is6() && !to.Addr().Is4In6() && !b.reach.usable(to) {
+			return errors.New("no IPv6 network leads to the server at the moment")
+		}
 	}
 	return b.Bind.Send(bufs, ep)
 }
@@ -331,7 +339,7 @@ type autopilotRun struct {
 	probe          *autopilotProbe
 	posture        func(string, *intelligence.Shape) // applies a Morph shaping posture (nil: no Morph)
 	applied        string                            // posture (and shape) currently applied
-	pool           []string                          // direct endpoints for rotation: main first, then IPv4 spares
+	pool           []string                          // direct endpoints for rotation: main first, then the spares
 	poolAt         int
 	rotatingDirect bool // direct endpoint is being rotated (not a mobility failover)
 	net            networkWatch
@@ -349,6 +357,7 @@ type autopilotRun struct {
 	cooling   map[autopilotPath]pathCooling
 	watching  pathWatch
 	knocked   knocking
+	reach     *pathReach // which server addresses this network leads to
 	activated time.Time
 	handshake func() // sends a handshake at once (nil: not available)
 
@@ -488,6 +497,7 @@ func (r *autopilotRun) networkChanged(now time.Time, keys []string) {
 	r.bgMu.Unlock()
 	r.closeSpares()
 	r.cooling, r.watching = map[autopilotPath]pathCooling{}, pathWatch{}
+	r.reach.forget()
 	r.recallAddr()
 	memory, network := boundMemory(r.memory, keys)
 	r.apply(now, r.brain.NetworkChanged(now, memory, network))
@@ -646,8 +656,8 @@ func (r *autopilotRun) race(cands []string, withDirect bool) (string, []autopilo
 	r.mobility.stop()
 	r.mobility = nil
 	r.rotatingDirect = false
-	if withDirect && len(r.pool) > 1 {
-		r.poolAt = (r.poolAt + 1) % len(r.pool)
+	if next := r.nextDirect(r.poolAt); withDirect && next != r.poolAt {
+		r.poolAt = next
 		r.rotatingDirect = true
 		if err := r.dev.IpcSet(fmt.Sprintf("public_key=%s\nendpoint=%s\n", r.peerKey, r.pool[r.poolAt])); err != nil {
 			r.logf("WARN", "Autopilot: could not try the next direct port: %v", err)
@@ -658,7 +668,7 @@ func (r *autopilotRun) race(cands []string, withDirect bool) (string, []autopilo
 
 	r.current = nil
 	var entrants []*raceEntrant
-	addrs := r.addrs
+	addrs := r.liveAddrs()
 	if len(addrs) == 0 {
 		addrs = []netip.Addr{{}}
 	}
@@ -880,7 +890,7 @@ func (r *autopilotRun) diagnose() {
 
 // probeServer checks every address of the server; one that answers is enough.
 func (r *autopilotRun) probeServer(remote string) string {
-	addrs := r.addrs
+	addrs := r.liveAddrs()
 	if len(addrs) == 0 {
 		return probeServerTCP(r.bgCtx, remote)
 	}
@@ -907,7 +917,7 @@ func probeServerTCP(ctx context.Context, addr string) string {
 	dctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(dctx, "tcp4", addr)
+	conn, err := dialer.DialContext(dctx, "tcp", addr)
 	if err == nil {
 		_ = conn.Close()
 		return "open"
@@ -987,9 +997,9 @@ func (r *autopilotRun) activateDirect(rotate bool) error {
 			break
 		}
 	}
-	if rotate && len(r.pool) > 1 {
+	if next := r.nextDirect(r.poolAt); rotate && next != r.poolAt {
 		// A fresh flow on direct UDP: the next endpoint in the pool.
-		r.poolAt = (r.poolAt + 1) % len(r.pool)
+		r.poolAt = next
 		r.rotatingDirect = true
 	} else {
 		r.poolAt, r.rotatingDirect = home, home != 0
@@ -1134,7 +1144,7 @@ func (m *Manager) startAutopilotClient(dev *awgdevice.Device, bind *autopilotBin
 	memory, networkName := boundMemory(store, network.keys())
 	tuning := autopilot.Defaults()
 	pool := spreadPool(autopilotDirectPool(cfg))
-	tuning.DirectEndpoints = min(len(pool), 3) // tried one after another in the brain's own search
+	tuning.DirectEndpoints = min(len(pool), max(3, len(pathAddrs(pool)))) // tried one after another in the brain's own search
 	tunnels := cfg.Interface.Autopilot.Tunnels
 	if tunnels == 0 {
 		tunnels = defaultTunnels
@@ -1148,7 +1158,7 @@ func (m *Manager) startAutopilotClient(dev *awgdevice.Device, bind *autopilotBin
 		return nil, err
 	}
 	run := &autopilotRun{log: m.log, dev: dev, mobDev: dev, bind: bind, base: cfg, files: files, peerKey: peerKey, backend: port, brain: brain, mobPlan: plan, mobKeys: keys, net: network, memory: store,
-		probe: &autopilotProbe{target: autopilotProbeTarget(cfg)}, pool: pool, tunnels: tunnels, addrs: pathAddrs(pool), cooling: map[autopilotPath]pathCooling{},
+		probe: &autopilotProbe{target: autopilotProbeTarget(cfg)}, pool: pool, tunnels: tunnels, reach: newPathReach(cfg), addrs: pathAddrs(pool), cooling: map[autopilotPath]pathCooling{},
 		handshake: deviceHandshake(dev, peerKey)}
 	if core := m.core; core != nil {
 		run.inbound = core.inboundPackets.Load
@@ -1169,7 +1179,18 @@ var (
 	busyPortWait  = time.Second
 )
 
+// listenEverywhere: [::] takes IPv4 connections too, but a system without IPv6
+// refuses it.
+func listenEverywhere(listen string, ipv6 bool) string {
+	ap, err := netip.ParseAddrPort(listen)
+	if err != nil || ipv6 || ap.Addr() != netip.IPv6Unspecified() {
+		return listen
+	}
+	return netip.AddrPortFrom(netip.IPv4Unspecified(), ap.Port()).String()
+}
+
 func startServerCarrier(cfg Config, logf func(string, string, ...any)) (*managedCarrier, error) {
+	cfg.Interface.Carrier.Listen = listenEverywhere(cfg.Interface.Carrier.Listen, hostHasIPv6(""))
 	for try := 1; ; try++ {
 		carrier, err := startManagedCarrierWithLog(cfg, logf)
 		if err == nil || try >= busyPortTries || !errors.Is(err, syscall.EADDRINUSE) {
@@ -1218,11 +1239,11 @@ func (m *Manager) startAutopilotServer(cfg Config) error {
 }
 
 // autopilotDirectPool lists the direct endpoints a rotation cycles through:
-// the main endpoint, then the IPv4 spares.
+// the main endpoint, then the spares.
 func autopilotDirectPool(cfg Config) []string {
 	out := []string{cfg.Peers[0].Endpoint}
 	for _, e := range cfg.Peers[0].EndpointPool {
-		if ap, err := netip.ParseAddrPort(e); err == nil && ap.Addr().Is4() && e != out[0] {
+		if ap, err := netip.ParseAddrPort(e); err == nil && ap.IsValid() && e != out[0] {
 			out = append(out, e)
 		}
 	}

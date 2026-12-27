@@ -15,6 +15,7 @@ New-Item -ItemType Directory -Force -Path $Evidence | Out-Null
 $script:Results = @()
 $App = Join-Path $env:ProgramFiles 'Chimera\chimera.exe'
 $Web = '52.0.0.80'
+$Web6 = '[2a00:1:52::80]'; $Behind6 = '2a00:1:52::1'; $Own6 = '2a00:1:10::1'
 
 function Check([string]$Name, [bool]$Passed, $Detail = '') {
     $script:Results += [pscustomobject]@{ check = $Name; passed = $Passed; detail = "$Detail" }
@@ -33,8 +34,8 @@ function Invoke-Server([string[]]$Arguments) {
     $Text.Trim()
 }
 # What the website says: the address it sees, so the server's when it works.
-function Get-Page([int]$Milliseconds = 1000) {
-    $Request = [Net.HttpWebRequest]::Create("http://$Web/")
+function Get-Page([int]$Milliseconds = 1000, [string]$Site = $Web) {
+    $Request = [Net.HttpWebRequest]::Create("http://$Site/")
     $Request.Timeout = $Milliseconds; $Request.ReadWriteTimeout = $Milliseconds; $Request.Proxy = $null; $Request.KeepAlive = $false
     try {
         $Response = $Request.GetResponse()
@@ -48,6 +49,12 @@ function Wait-Page([int]$Seconds) {
         Start-Sleep -Milliseconds 100
     }
     return -1
+}
+function Get-Page6 { Get-Page 3000 $Web6 }
+function Wait-Page6([string]$Wanted, [int]$Seconds) {
+    $End = (Get-Date).AddSeconds($Seconds)
+    do { if ((Get-Page6) -eq $Wanted) { return $true }; Start-Sleep -Milliseconds 300 } while ((Get-Date) -lt $End)
+    return $false
 }
 # The longest time without a page during the next $Seconds.
 function Measure-Gap([int]$Seconds) {
@@ -99,9 +106,14 @@ try {
     $Address = ((& wsl.exe -d $Distribution -u root -- ip -4 -o addr show eth0) -match 'inet ' | ForEach-Object { [regex]::Match($_, 'inet ([\d.]+)/').Groups[1].Value } | Where-Object { $_ -notlike '198.51.100.*' } | Select-Object -First 1)
     $Interface = (Find-NetRoute -RemoteIPAddress $Address | Where-Object NextHop | Select-Object -First 1).InterfaceIndex
     New-NetRoute -DestinationPrefix '198.51.100.0/24' -InterfaceIndex $Interface -NextHop $Address -PolicyStore ActiveStore | Out-Null
+    # This machine gets an IPv6 network of its own, with a router.
+    New-NetIPAddress -InterfaceIndex $Interface -IPAddress $Own6 -PrefixLength 64 -PolicyStore ActiveStore | Out-Null
+    New-NetRoute -DestinationPrefix '::/0' -InterfaceIndex $Interface -NextHop '2a00:1:10::10' -PolicyStore ActiveStore | Out-Null
     Start-Sleep 5
     Check 'the server runs in WSL' (-not $Server.HasExited) "at $Address"
     Check 'baseline: its website is out of reach without the VPN' ((Get-Page) -ne '52.0.0.1')
+
+    Check 'baseline: the IPv6 website sees this machine without the VPN' (Wait-Page6 $Own6 30) (Get-Page6)
 
     if (-not (Test-Path $App)) { & (Join-Path $Package 'Install-Chimera.ps1') }
     $Out = Join-Path $env:TEMP "live-$([guid]::NewGuid().ToString('N')).txt"
@@ -114,6 +126,8 @@ try {
     Check 'ON starts a full tunnel with the kill switch' ($Status.full_tunnel -and $Status.kill_switch)
     $Took = Wait-Page 40
     Check 'browsing works through the server' ($Took -ge 0) "$Took s after ON"
+    $Said = Wait-Page6 $Behind6 15
+    Check 'IPv6 websites open through the server' ($Said -and $Status.ipv6 -eq 'tunnel') "it sees $(Get-Page6); the app says $($Status.ipv6)"
     Check 'names are looked up through the server' ([bool](Resolve-DnsName -Name 'test-chimera.example.com' -Type A -DnsOnly -ErrorAction SilentlyContinue | Where-Object IPAddress -eq $Web))
     Check 'the app confirms the internet behind the server' (Wait-Status { param($s) $s.internet -eq 'ok' } 30)
     Check 'post-quantum keys are renewed' (Wait-Status { param($s) $s.pq_renewals -ge 1 } 90)
@@ -129,7 +143,8 @@ try {
         @{ Name = 'all other direct ports blocked instead'; Block = @('block', 'ports', (($Ports | Where-Object { $_ -ne '51820' }) -join ' ')) },
         @{ Fresh = $true; Name = 'first server address blocked'; Block = @('block', 'address', '198.51.100.10') },
         @{ Name = 'second server address blocked instead'; Block = @('block', 'address', '198.51.100.11') },
-        @{ Fresh = $true; Name = 'all UDP blocked'; Block = @('block', 'udp') }
+        @{ Fresh = $true; Name = 'all UDP blocked'; Block = @('block', 'udp') },
+        @{ Fresh = $true; Name = 'all IPv4 to the server blocked'; Block = @('block', 'ipv4'); Six = $true }
     )
     Show-Decisions 'the first session'
     foreach ($Cut in $Cuts) {
@@ -140,6 +155,7 @@ try {
         $Gap = Measure-Gap 14
         $Good = $Ready -and $Gap -le 8 -and (Wait-Page 5) -ge 0
         Check "$($Cut.Name): browsing goes on within 8 s" $Good "longest gap $Gap s; before $Before; now $(Show-Ready)"
+        if ($Cut.Six) { Check "$($Cut.Name): IPv6 websites open as well" (Wait-Page6 $Behind6 10) (Get-Page6) }
         if (-not $Good) { Show-Decisions $Cut.Name }
     }
     $null = Invoke-Server @('unblock')
@@ -157,7 +173,17 @@ try {
 
     $Status = Invoke-App '/api/disconnect' @{}
     Check 'OFF ends the tunnel' (-not $Status.connected -and (Get-Page) -ne '52.0.0.1')
-    Check 'OFF leaves no route to the server behind' (@(Get-NetRoute -PolicyStore ActiveStore | Where-Object DestinationPrefix -In '198.51.100.10/32', '198.51.100.11/32').Count -eq 0)
+    $Left = @(Get-NetRoute -PolicyStore ActiveStore | Where-Object DestinationPrefix -In '198.51.100.10/32', '198.51.100.11/32', '2a00:1:20::10/128', '::/1', '8000::/1')
+    Check 'OFF leaves no route behind' ($Left.Count -eq 0) "$($Left.DestinationPrefix -join ', ')"
+    Check 'OFF: IPv6 goes its normal way again' (Wait-Page6 $Own6 20) (Get-Page6)
+
+    # A profile from before IPv6: it must be blocked, not leak past the VPN.
+    $Config = $Config -replace '(?m)^(Address = [^,\r\n]+),.*$', '$1' -replace '(?m)^AllowedIPs = 0\.0\.0\.0/0, ::/0', 'AllowedIPs = 0.0.0.0/0'
+    Connect-App
+    $Status = Invoke-App '/api/status'
+    $Seen = @(1..3 | ForEach-Object { Get-Page6 } | Where-Object { $_ })
+    Check 'a profile without IPv6: IPv4 works and IPv6 is blocked' ((Wait-Page 10) -ge 0 -and $Seen.Count -eq 0 -and $Status.ipv6 -eq 'blocked') "the app says $($Status.ipv6); seen: $($Seen -join ', ')"
+    $null = Invoke-App '/api/disconnect' @{}
 }
 catch { $Failure = "$_ $($_.ScriptStackTrace)"; Check 'scenario completed' $false $Failure }
 finally {

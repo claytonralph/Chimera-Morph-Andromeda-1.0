@@ -522,6 +522,16 @@ test('post-quantum renewal is shown only for a live session',async()=>{
     assert.equal(f.get('pqnote').hidden,true);
 });
 
+test('what happens to IPv6 is shown while the VPN is on',async()=>{
+    const f=fixture();
+    for(const [ipv6,active,want] of [['tunnel',true,/^IPv6: goes through the VPN\.$/],['blocked',true,/^IPv6: blocked, so it cannot leak\./],[undefined,true,/^$/],['tunnel',false,/^$/]]){
+        const t=f.run('refresh()');
+        await finish(f,f.next('/api/status'),{...status(active?'authenticated':'disconnected',active),ipv6});await t;
+        assert.match(f.get('ipv6note').textContent,want);
+        assert.equal(f.get('ipv6note').hidden,String(want)==='/^$/');
+    }
+});
+
 test('a block left by a crashed session is announced and restored only on confirmation',async()=>{
     const f=fixture();let task=f.run('refresh()');
     await finish(f,f.next('/api/status'),{...status(),blocked_by_earlier_session:true});await task;

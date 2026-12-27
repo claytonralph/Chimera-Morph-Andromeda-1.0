@@ -57,7 +57,7 @@ The script:
    on UDP 443 and padded TLS on TCP 443, all three disguised as an ordinary
    website (see "Website disguise" below),
 5. turns on full tunnel: forwarding and NAT from the tunnel to the
-   server's internet interface, and a DNS relay on the tunnel address
+   server's internet interface (IPv6 too, when the server has it), and a DNS relay on the tunnel address
    10.203.71.1,
 6. turns on post-quantum protection: every device gets its own random
    256-bit preshared key, and the server answers the hybrid ML-KEM-768 +
@@ -103,8 +103,8 @@ internet traffic and its DNS go through Chimera. While the tunnel is on, the
 app blocks every other path (nftables on Linux; on Windows the installed
 firewall lockdown, or Chimera's own WFP filters when the app runs without
 the installer). If the tunnel drops, the internet stays blocked until the
-tunnel is back or you press **OFF**. IPv6 is blocked on the device while the
-full tunnel is on, because the tunnel carries IPv4 only.
+tunnel is back or you press **OFF**. The same
+holds for IPv6: it goes through the tunnel, or it is blocked. See "IPv6" below.
 
 **Chimera Autopilot and Intelligence.** The app chooses the transport by
 itself. Chimera Intelligence watches what happens to the tunnel (which
@@ -141,8 +141,8 @@ another network, and remembers per network what it learned
 on what works. The tunnel, full tunnel and kill switch stay up throughout.
 The home screen and Settings > Features show what it thinks and does.
 
-**Failover needs no setup.** `EndpointPool` lists the spare ports (and, in
-split-tunnel mode, the IPv6 address). If the network you are on blocks the main port, or the
+**Failover needs no setup.** `EndpointPool` lists the spare ports, and the
+server's IPv6 address if it has one. If the network you are on blocks the main port, or the
 server's IPv4 route fails, the app switches to a spare endpoint by itself.
 It keeps the switch only after an authenticated handshake confirms it.
 
@@ -228,6 +228,37 @@ both addresses and moves over by itself. An address from another range than the
 first is better: blocks often cover a whole range. Allow the same ports for the
 new address in the provider's firewall.
 
+## IPv6
+
+When the server has a public IPv6 address, setup uses it twice:
+
+- **Inside the tunnel.** Every device gets a private IPv6 address besides
+  10.203.71.x, and reaches the IPv6 internet through the server. Websites see
+  the server's address.
+- **To reach the server.** The profile lists the server's IPv6 address as well.
+  The app moves between IPv4 and IPv6 by itself when one of them stops
+  working, and connects on networks that have IPv6 only.
+
+An existing server gets this with `update`, or later with:
+
+```sh
+sudo bash chimera-setup.sh enable-ipv6
+sudo bash chimera-setup.sh show-client laptop
+```
+
+A device needs app 1.0.8 or newer and its new profile. With an older profile
+everything goes on as before: IPv4 through the tunnel, IPv6 blocked. The app's
+first page says which of the two applies.
+
+Good to know:
+
+- Websites that offer both are mostly still opened over IPv4. Systems prefer it
+  over a private IPv6 address.
+- Allow the same ports for IPv6 in the provider's firewall; many providers keep
+  separate rules for it.
+- Setup still needs a public IPv4 address. A server with IPv6 only does not work.
+- `--no-ipv6` at install leaves IPv6 off, and devices block it.
+
 ## Options
 
 | Option | Default | Meaning |
@@ -240,6 +271,7 @@ new address in the provider's firewall.
 | `--binary PATH` | package or source build | use a specific chimera-server binary |
 | `--no-firewall` | off | do not open ports; you manage the firewall yourself |
 | `--split-tunnel` | off | devices reach only the server (AllowedIPs 10.203.71.1/32): no forwarding, NAT or VPN DNS |
+| `--no-ipv6` | off | carry IPv4 only; IPv6 is blocked on the devices |
 | `--no-autopilot` | off | direct UDP and spare ports only; no QUIC, HTTP/3 or TLS listeners and no certificates |
 | `--domain NAME` | none | a domain that points at the server: the website certificate and site are named after it, and devices send it as the server name (without it they send none) |
 | `--site-dir DIR` | `/etc/chimera/site` | folder of the website's files |

@@ -405,3 +405,64 @@ func TestWindowsProtectedIPv4OneRoutePerAddress(t *testing.T) {
 		t.Fatalf("routes left behind: %v", h.routes)
 	}
 }
+
+func TestWindowsFullTunnelWithIPv6(t *testing.T) {
+	six := WindowsPhysicalPath{Alias: "Ethernet", NextHop: netip.MustParseAddr("fe80::1"), Index: 4}
+	guard := ProtectedIPv4Stage{Apply: func(context.Context) (func() error, error) { return func() error { return nil }, nil }, Verify: func(context.Context) error { return nil }}
+	base := windowsPlanFixture()
+	base.Guard = &guard
+	base.IPv6 = true
+	base.Endpoints = append(base.Endpoints, WindowsTransportEndpoint{IP: netip.MustParseAddr("2001:db8::7"), Protocol: "udp", Port: 51820})
+	half := []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"}
+	for name, c := range map[string]struct {
+		four, six WindowsPhysicalPath
+		pins      []string
+	}{
+		"both":      {base.Physical, six, []string{"203.0.113.7/32", "2001:db8::7/128"}},
+		"IPv4 only": {base.Physical, WindowsPhysicalPath{}, []string{"203.0.113.7/32"}},
+		"IPv6 only": {WindowsPhysicalPath{}, six, []string{"2001:db8::7/128"}},
+	} {
+		p := base
+		p.Physical, p.Physical6 = c.four, c.six
+		h := &fakeWindowsHost{routes: map[string]bool{}}
+		cleanup, err := ConfigureWindowsProtectedIPv4(context.Background(), p, h.run, h.run)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := append(append([]string{}, half...), c.pins...)
+		if len(h.routes) != len(want) {
+			t.Errorf("%s: routes %v, want %v", name, h.routes, want)
+		}
+		for _, w := range want {
+			if !h.routes[w] {
+				t.Errorf("%s: no route %s", name, w)
+			}
+		}
+		if err := cleanup(); err != nil || len(h.routes) != 0 {
+			t.Errorf("%s: cleanup %v left %v", name, err, h.routes)
+		}
+	}
+	p := base
+	p.Physical = WindowsPhysicalPath{}
+	if ValidateWindowsProtectedIPv4Plan(p) == nil {
+		t.Error("accepted a plan without any network")
+	}
+	p = base
+	p.Guard = nil
+	if ValidateWindowsProtectedIPv4Plan(p) == nil {
+		t.Error("the firewall script does not know IPv6")
+	}
+}
+
+func TestParseWindowsPhysicalPath6(t *testing.T) {
+	for _, s := range []string{"PATH:Wi-Fi|fe80::1|12", "PATH:Wi-Fi|fe80::1%12|12\r\n"} {
+		if p, err := ParseWindowsPhysicalPath6(s); err != nil || p.NextHop.String() != "fe80::1" || p.Index != 12 {
+			t.Fatalf("%q: %+v %v", s, p, err)
+		}
+	}
+	for _, s := range []string{"", "PATH:Wi-Fi|::|12", "PATH:Wi-Fi|192.168.0.1|12", "PATH:a|fe80::1|0"} {
+		if _, err := ParseWindowsPhysicalPath6(s); err == nil {
+			t.Fatalf("accepted %q", s)
+		}
+	}
+}

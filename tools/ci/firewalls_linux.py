@@ -17,7 +17,10 @@ import sys
 
 spec = importlib.util.spec_from_file_location('e2e_linux', Path(__file__).with_name('e2e_linux.py'))
 e2e = importlib.util.module_from_spec(spec)
+sys.modules['e2e_linux'] = e2e
 spec.loader.exec_module(e2e)
+sys.path.insert(0, str(Path(__file__).parent))
+from e2e_ipv6_linux import Lab6, SERVER6  # noqa: E402
 check, wait = e2e.check, e2e.wait
 
 HOLD = '''
@@ -92,6 +95,10 @@ class Server(e2e.Lab):
         check(f'{name}: uninstall leaves no exception behind', self.rules() == 0 and 'chimera' not in self.on('nft', 'list', 'tables').stdout)
 
 
+class Server6(Server, Lab6):
+    """The same with IPv6 beside IPv4."""
+
+
 def docker(lab):
     data = lab.work / 'docker'
     data.mkdir()
@@ -146,6 +153,23 @@ def ufw(lab):
     lab.leave('ufw')
     after = lab.on('ufw', 'show', 'added').stdout
     check('ufw: uninstall keeps the rules that were there before', after == before, after)
+
+
+def ipv6(lab):
+    """A firewall that refuses to forward IPv6 as well."""
+    lab.private('/etc/ufw', '/etc/default')
+    lab.on('ufw', '--force', 'reset')
+    lab.on('ufw', '--force', 'enable', ok=True)
+    check('ipv6: the firewall refuses to forward IPv6', '-P FORWARD DROP' in lab.on('ip6tables', '-S', 'FORWARD').stdout)
+    lab.install()
+    lab.browse('ipv6')
+    check('ipv6: IPv6 websites open through the tunnel', wait(lab.tunnelled6, 15, .5), lab.six())
+    lab.on('ufw', 'reload', ok=True)
+    check('ipv6: and after a firewall reload', wait(lambda: lab.tunnelled() and lab.tunnelled6(), 15, .5))
+    lab.censor('iifname "client" meta nfproto ipv4 drop')
+    check('ipv6: the server is reached over IPv6', wait(lambda: lab.tunnelled() and lab.tunnelled6(), 30, .5), lab.transport())
+    lab.censor()
+    lab.leave('ipv6')
 
 
 def firewalld(lab):
@@ -208,16 +232,21 @@ def later(lab):
     lab.leave('later')
 
 
-CASES = {'later': later, 'docker': docker, 'ufw': ufw, 'firewalld': firewalld, 'ports': ports}
+CASES = {'later': later, 'docker': docker, 'ufw': ufw, 'firewalld': firewalld, 'ports': ports, 'ipv6': ipv6}
 
 
 def main():
     if os.geteuid() or len(sys.argv) < 4:
         sys.exit(__doc__)
     server, app, evidence = (Path(a).resolve() for a in sys.argv[1:4])
+    six = Path('/proc/net/if_inet6').exists()
     for name in sys.argv[4:] or CASES:
+        if name == 'ipv6' and not six:
+            e2e.log('NOTE: no IPv6 on this machine, its case is left out')
+            continue
+        e2e.SETUP[1] = 'CHIMERA_PUBLIC_IPV6=' + (SERVER6 if name == 'ipv6' else '')
         (evidence / name).mkdir(parents=True, exist_ok=True)
-        lab = Server(server, app, evidence / name)
+        lab = (Server6 if name == 'ipv6' else Server)(server, app, evidence / name)
         try:
             lab.network()
             lab.root = lab.work / 'server-root'

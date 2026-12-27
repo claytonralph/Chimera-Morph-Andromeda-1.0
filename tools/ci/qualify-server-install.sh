@@ -89,12 +89,33 @@ if [[ -n "$old" ]]; then
   bash "$old/chimera-setup.sh" > /dev/null || fail "install of the older version"
   before="$(/usr/local/sbin/chimera-server version)"
   keys="$(cat /etc/chimera/server.conf /etc/chimera/clients/client1.conf | sha256sum)"
+  secret="$(grep -h Key /etc/chimera/clients/client1.conf)"
   bash "$pkg/chimera-setup.sh" update || fail "update"
   after="$(/usr/local/sbin/chimera-server version)"
   [[ "$before" != "$after" ]] || fail "still $after after the update"
   [[ "$(cat /etc/chimera/server.conf /etc/chimera/clients/client1.conf | sha256sum)" == "$keys" ]] || fail "the update changed keys or profiles"
   systemctl is-active --quiet chimera-server || fail "service after the update"
+  if [[ -e /proc/net/if_inet6 && "$(sysctl -n net.ipv6.conf.all.disable_ipv6)" == 0 ]]; then
+    # Forwarding stays on beside Docker, and hosted machines have it. Without
+    # it, everything has to be as it was.
+    if systemctl is-active --quiet docker; then
+      systemctl stop docker.socket docker
+      for link in $(ip -o link show type bridge | cut -d: -f2); do ip link delete "$link"; done
+    fi
+    ra="$(sysctl -a 2>/dev/null | grep -E '^net\.ipv6\.conf\..*\.(accept_ra|forwarding) ' | grep -v chimera0 || true)"
+    CHIMERA_PUBLIC_IPV6=2001:db8::7 bash "$pkg/chimera-setup.sh" enable-ipv6 > /dev/null || fail "enable-ipv6"
+    grep -q 'inet6 fd' <<<"$(ip -6 addr show chimera0)" || fail "no IPv6 address on the tunnel"
+    [[ "$(sysctl -n net.ipv6.conf.all.forwarding)" == 1 ]] || fail "IPv6 is not forwarded"
+    grep -q 'ip6 saddr .* masquerade' <<<"$(nft list ruleset)" || fail "no address translation for IPv6"
+    grep -q '^AllowedIPs = 0.0.0.0/0, ::/0$' /etc/chimera/clients/client1.conf || fail "the profile has no IPv6"
+    [[ "$(grep -h Key /etc/chimera/clients/client1.conf)" == "$secret" ]] || fail "enable-ipv6 changed the keys"
+    echo "PASS: enable-ipv6 on a server that was updated"
+  fi
   bash "$pkg/chimera-setup.sh" uninstall --purge > /dev/null || fail "uninstall after the update"
   grep -qi chimera <<<"$(nft list ruleset; ls /etc/systemd/system)" && fail "something left behind after update and uninstall"
+  if [[ -n "${ra:-}" ]]; then
+    [[ "$(sysctl -a 2>/dev/null | grep -E '^net\.ipv6\.conf\..*\.(accept_ra|forwarding) ' | grep -v chimera0)" == "$ra" ]] || fail "IPv6 settings not restored: $(diff <(echo "$ra") <(sysctl -a 2>/dev/null | grep -E '^net\.ipv6\.conf\..*\.(accept_ra|forwarding) '))"
+    echo "PASS: uninstall puts the IPv6 settings back"
+  fi
   echo "PASS: updates $before to $after; keys and profiles stay"
 fi

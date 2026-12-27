@@ -265,7 +265,7 @@ func (r *autopilotRun) tendSpares(now time.Time) {
 		for _, s := range r.spares {
 			open = append(open, s.autopilotPath)
 		}
-		p, ok := nextSpare(r.brain.Rungs(), r.addrs, active, open, func(p autopilotPath) bool { return now.Before(r.cooling[p].until) })
+		p, ok := nextSpare(r.brain.Rungs(), r.liveAddrs(), active, open, func(p autopilotPath) bool { return now.Before(r.cooling[p].until) })
 		if !ok {
 			return
 		}
@@ -300,6 +300,9 @@ func (r *autopilotRun) describe(p autopilotPath) string {
 	}
 	for i, a := range r.addrs {
 		if a == p.addr {
+			if a.Is6() {
+				return p.rung + " over IPv6"
+			}
 			return fmt.Sprintf("%s on server address %d", p.rung, i+1)
 		}
 	}
@@ -474,6 +477,7 @@ func (r *autopilotRun) proven(wait time.Duration, handshake bool) bool {
 // ready spares. When none does, the path in use is put back.
 func (r *autopilotRun) hop(now time.Time, fresh bool) bool {
 	w := &r.watching
+	r.reach.forget() // the network may just have changed
 	gw, mac := currentNetworkIdentity()
 	if gw == "" && currentNetworkIdentitySupported {
 		w.hold = now.Add(500 * time.Millisecond) // no network at all: nothing to hop to
@@ -513,8 +517,7 @@ func (r *autopilotRun) hop(now time.Time, fresh bool) bool {
 		r.tendSpares(t)
 		return true
 	}
-	if from.rung == autopilot.RungDirect && len(r.pool) > 1 && !w.after {
-		next := (at + 1) % len(r.pool)
+	if next := r.nextDirect(at); from.rung == autopilot.RungDirect && next != at && !w.after {
 		r.mu.Lock()
 		r.gen++
 		r.bind.setDirect()
@@ -633,12 +636,12 @@ func endpointAddr(endpoint string) netip.Addr {
 	return ap.Addr()
 }
 
-// pathAddrs lists the server's IPv4 addresses, the profile's own first.
+// pathAddrs lists the server's addresses, the profile's own first.
 func pathAddrs(pool []string) []netip.Addr {
 	var out []netip.Addr
 	seen := map[netip.Addr]bool{}
 	for _, e := range pool {
-		if a := endpointAddr(e); a.Is4() && !seen[a] {
+		if a := endpointAddr(e); a.IsValid() && !seen[a] {
 			seen[a] = true
 			out = append(out, a)
 		}
@@ -655,12 +658,15 @@ func spreadPool(pool []string) []string {
 	}
 	rest := append([]string(nil), pool[1:]...)
 	out := []string{pool[0]}
+	// Only a few endpoints are tried before direct UDP is given up, so every
+	// address has its turn before one comes up again.
+	used := map[netip.Addr]int{endpointAddr(pool[0]): 1}
 	for len(rest) > 0 {
 		last, _ := netip.ParseAddrPort(out[len(out)-1])
-		best, score := 0, -1
+		best, score := 0, -1<<30
 		for i, e := range rest {
 			ap, _ := netip.ParseAddrPort(e)
-			n := 0
+			n := -8 * used[ap.Addr()]
 			if ap.Port() != last.Port() {
 				n += 2
 			}
@@ -672,6 +678,7 @@ func spreadPool(pool []string) []string {
 			}
 		}
 		out = append(out, rest[best])
+		used[endpointAddr(rest[best])]++
 		rest = append(rest[:best], rest[best+1:]...)
 	}
 	return out
@@ -716,10 +723,11 @@ func (r *autopilotRun) recallAddr() {
 	if len(r.addrs) == 0 {
 		return
 	}
-	pick := r.addrs[0]
+	live := r.liveAddrs()
+	pick := live[0]
 	if key := r.addrKey(); key != "" {
 		if raw, ok := r.memory.Recall(key); ok {
-			for _, a := range r.addrs {
+			for _, a := range live {
 				if string(raw) == `"`+r.addrHash(a)+`"` {
 					pick = a
 				}

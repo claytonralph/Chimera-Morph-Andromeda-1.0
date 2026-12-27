@@ -24,8 +24,24 @@ func TestSpreadPoolGetsPastAPortOrAnAddressInOneHop(t *testing.T) {
 	if !slices.Equal(got, pool) {
 		t.Errorf("endpoints lost or repeated: %v", got)
 	}
-	if addrs := pathAddrs(append(pool, "[2001:db8::1]:51820")); len(addrs) != 2 {
+	if addrs := pathAddrs(append(pool, "[2001:db8::1]:51820")); len(addrs) != 3 {
 		t.Errorf("addresses %v", addrs)
+	}
+}
+
+func TestSpreadPoolGivesEveryAddressATurn(t *testing.T) {
+	var pool []string
+	addrs := []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "[2001:db8::1]"}
+	for _, a := range addrs {
+		for _, p := range []string{"51820", "4500", "3478", "20001"} {
+			pool = append(pool, a+":"+p)
+		}
+	}
+	for n := 2; n <= len(addrs); n++ {
+		got := spreadPool(pool[:4*n])
+		if seen := pathAddrs(got[:n]); len(seen) != n {
+			t.Errorf("%d addresses: the first %d tries reach %v", n, n, seen)
+		}
 	}
 }
 

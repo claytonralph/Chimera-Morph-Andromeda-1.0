@@ -68,8 +68,8 @@ func TestWindowsFullTunnelEndpointsResolveBeforeBarrier(t *testing.T) {
 		t.Fatalf("IPv4 DNS only: %v", dns)
 	}
 	cfg.Peers = []PeerConfig{{Endpoint: "[2001:db8::1]:51820"}}
-	if _, _, err := windowsFullTunnelEndpoints(cfg, resolve); err == nil {
-		t.Fatal("IPv6 transport endpoint must be refused")
+	if eps, _, err := windowsFullTunnelEndpoints(cfg, resolve); err != nil || len(eps) != 1 {
+		t.Fatalf("IPv6 transport endpoint: %+v %v", eps, err)
 	}
 }
 

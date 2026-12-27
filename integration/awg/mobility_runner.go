@@ -40,6 +40,7 @@ func mobilityPolicies(cfg Config) ([]coreruntime.MobilityPolicy, map[c.PeerID]st
 		return nil, nil, errors.New("unsupported ChimeraMobilityMode")
 	}
 	var policies []coreruntime.MobilityPolicy
+	dropped := false
 	keys := map[c.PeerID]string{}
 	for i, p := range cfg.Peers {
 		if len(p.EndpointPool) == 0 {
@@ -55,9 +56,18 @@ func mobilityPolicies(cfg Config) ([]coreruntime.MobilityPolicy, map[c.PeerID]st
 			if err != nil {
 				return nil, nil, fmt.Errorf("peer %d: invalid EndpointPool entry", i+1)
 			}
+			if home.Addr().Is4() && ap.Addr().Is6() && fullTunnelRequested(cfg) {
+				// Only Autopilot knows whether the network leads there. Where it
+				// does not, the packets would go into the tunnel itself.
+				dropped = true
+				continue
+			}
 			if ap != home {
 				candidates = append(candidates, ap)
 			}
+		}
+		if len(candidates) == 1 && dropped {
+			continue
 		}
 		policy := coreruntime.MobilityPolicy{Peer: mobilityPeerID(i), Allowed: p.AllowedIPs, Home: home,
 			Candidates: candidates, Mode: mode, Interval: time.Duration(cfg.Interface.MobilityIntervalSeconds) * time.Second}
@@ -66,6 +76,9 @@ func mobilityPolicies(cfg Config) ([]coreruntime.MobilityPolicy, map[c.PeerID]st
 		}
 		policies = append(policies, policy)
 		keys[policy.Peer] = p.PublicKey
+	}
+	if len(policies) == 0 && dropped {
+		return nil, nil, nil
 	}
 	if len(policies) == 0 {
 		return nil, nil, errors.New("ChimeraMobilityMode requires a peer with EndpointPool")

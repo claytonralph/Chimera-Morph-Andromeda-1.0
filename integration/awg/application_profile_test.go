@@ -76,10 +76,10 @@ func TestOrdinaryApplicationLocalObservationDefaults(t *testing.T) {
 func TestApplicationRejectsUnsupportedNetworkIntent(t *testing.T) {
 	base := "[Interface]\nPrivateKey = " + testKey(1) + "\nAddress = 10.203.71.2/24\n%s\n[Peer]\nPublicKey = " + testKey(65) + "\nAllowedIPs = %s\n"
 	for _, tc := range []struct{ name, options, routes, want string }{
-		{"ipv6-default", "", "::/0", "IPv6 full-tunnel"},
-		{"ipv6-low-half", "", "::/1", "IPv6 full-tunnel"},
-		{"ipv6-high-half", "", "8000::/1", "IPv6 full-tunnel"},
-		{"mixed-default", "", "0.0.0.0/0, ::/0", "IPv6 full-tunnel"},
+		{"ipv6-default", "", "::/0", "routing all IPv6 through"},
+		{"ipv6-low-half", "", "::/1", "routing all IPv6 through"},
+		{"ipv6-high-half", "", "8000::/1", "routing all IPv6 through"},
+		{"mixed-default", "", "0.0.0.0/0, ::/0", "routing all IPv6 through"},
 		{"split-dns", "DNS = 192.0.2.53", "10.203.71.1/32", "VPN DNS requires"},
 		{"ipv6-dns", "DNS = 2001:db8::53", "0.0.0.0/0", "valid IPv4 resolver"},
 		{"mixed-dns", "DNS = 192.0.2.53, 2001:db8::53", "0.0.0.0/0", "valid IPv4 resolver"},

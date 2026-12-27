@@ -40,6 +40,7 @@ type Manager struct {
 	endpointMu            sync.Mutex
 	carrierEndpointOpen   bool
 	fullTunnel            bool
+	ipv6                  bool        // the full tunnel carries IPv6 too
 	vpnDNSConfigured      bool        // set only after the native full-tunnel owner succeeds
 	fullTunnelGuardLost   atomic.Bool // Windows kill switch failed re-verification
 	tunLUID               uint64      // native Windows adapter LUID of the current tunnel (0 elsewhere)
@@ -188,6 +189,10 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 		return errors.Join(errors.New("backend returned an invalid tunnel interface name"), m.recordCleanupFailure(baseTun.Close()))
 	}
 	m.tunLUID = nativeTunLUID(baseTun)
+	if usesIPv6(cfg) && !hostHasIPv6(actualName) {
+		m.log("INFO", "IPv6 is turned off on this computer; the tunnel carries IPv4 only")
+		cfg = withoutIPv6(cfg)
+	}
 	// Bind the default native executor to the newly acquired device before
 	// the backend starts. Explicit host executors retain their own ownership.
 	network, err := bindOwnedNativeNetwork(m.network, baseTun, actualName)
@@ -223,6 +228,9 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 	var apNetwork networkWatch
 	if autopilotClient {
 		apBind = newAutopilotBind(bind)
+		if fullTunnelRequested(cfg) {
+			apBind.reach = newPathReach(cfg)
+		}
 		bind = apBind
 		// Read the network before routes and the kill switch change the view.
 		apNetwork = watchNetwork(cfg.Peers[0].PublicKey)
@@ -313,6 +321,7 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 				err = networkSetupFailure(fmt.Errorf("full tunnel: %w", ftErr), netCleanup())
 			} else {
 				m.fullTunnel = true
+				m.ipv6 = carriesIPv6(cfg)
 				m.vpnDNSConfigured = len(cfg.Interface.DNS) != 0
 				cleanup = func() error { return errors.Join(ftCleanup(), netCleanup()) }
 			}
@@ -487,7 +496,7 @@ func (m *Manager) Disconnect() error {
 		errs = append(errs, err)
 	}
 	m.dev, m.core, m.cleanup = nil, nil, nil
-	m.fullTunnel = false
+	m.fullTunnel, m.ipv6 = false, false
 	m.vpnDNSConfigured = false
 	m.rxRecovery = nil
 	m.startedAt = time.Time{}
@@ -563,9 +572,15 @@ func (m *Manager) Status() Status {
 	if m.fullTunnel && m.dev != nil {
 		s.FullTunnel, s.KillSwitch = true, true
 		s.VPNDNSConfigured = m.vpnDNSConfigured
-		s.DNSNote = "Full tunnel: IPv4 routes and kill switch installed; IPv6 blocked. System DNS configuration unchanged."
+		s.IPv6 = "blocked"
+		note := "Full tunnel: IPv4 routes and kill switch installed; IPv6 blocked."
+		if m.ipv6 {
+			s.IPv6 = "tunnel"
+			note = "Full tunnel: IPv4 and IPv6 routes and kill switch installed."
+		}
+		s.DNSNote = note + " System DNS configuration unchanged."
 		if s.VPNDNSConfigured {
-			s.DNSNote = "Full tunnel: IPv4 routes and kill switch installed; IPv6 blocked. Profile VPN DNS configured."
+			s.DNSNote = note + " Profile VPN DNS configured."
 		}
 		if m.fullTunnelGuardLost.Load() {
 			s.KillSwitch = false

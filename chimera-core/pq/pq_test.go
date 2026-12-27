@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -351,6 +352,46 @@ func TestLostConfirmFallsBack(t *testing.T) {
 		s := h.client.Status()
 		return s.Session >= 2 && s.State == "active" && h.agreed()
 	})
+}
+
+// OFF while the server's answer is still on its way: the server has the new key
+// already, and the next session has to know it.
+func TestStoppedBeforeTheAckArrives(t *testing.T) {
+	for _, arrived := range []bool{true, false} {
+		tun := &fakeTunnel{clientPSK: baseKey, serverPSK: baseKey}
+		server := &Server{Tunnel: serverSide{tun}, Local: serverStatic, Timing: fast}
+		server.AddPeer(clientStatic, NewKeyring(baseKey))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		toClient := make(chan []byte, 8)
+		saved := NewKeyring(baseKey)
+		client := &Client{Tunnel: clientSide{tun}, Local: clientStatic, Remote: serverStatic, Ring: saved, Timing: fast,
+			Save: func(k Keyring) { saved = k },
+			Send: func(m []byte) error {
+				if kind, _, _ := Peek(m); kind == typeConfirm {
+					if arrived {
+						_, _ = server.Handle(clientStatic, m)
+					}
+					cancel()
+					return nil
+				}
+				if reply, _ := server.Handle(clientStatic, m); reply != nil {
+					toClient <- reply
+				}
+				return nil
+			}}
+		client.Run(ctx, toClient)
+		if ctx.Err() == nil || (tun.serverPSK != baseKey) != arrived {
+			t.Fatal("the test did not get there")
+		}
+		// The server's key comes first if it changed, and is known if not.
+		if arrived && saved.Current != tun.serverPSK {
+			t.Error("the next session starts with a key that the server has replaced")
+		}
+		if !slices.Contains(saved.Candidates(), tun.serverPSK) {
+			t.Error("the next session cannot find the server's key")
+		}
+	}
 }
 
 func TestServerRecoversDeviceThatLostItsKeys(t *testing.T) {

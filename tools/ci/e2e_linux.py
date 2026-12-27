@@ -71,7 +71,8 @@ http.server.ThreadingHTTPServer(('52.0.0.80', 80), H).serve_forever()
 # VPN server. Protocol-bound packet sockets see received packets only.
 CAPTURE = r'''
 import ipaddress, select, signal, socket, struct, sys, time
-out = open(sys.argv[1], 'a', buffering=1); servers = {socket.inet_aton(a) for a in sys.argv[2:]}
+out = open(sys.argv[1], 'a', buffering=1); servers = {socket.inet_aton(a) for a in sys.argv[2:] if ':' not in a}
+servers6 = {ipaddress.ip_address(a) for a in sys.argv[2:] if ':' in a}
 socks = []
 for proto in (0x0800, 0x86dd):
     s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(proto))
@@ -89,9 +90,10 @@ while True:
         p = s.recv(128); total += 1
         if p[0] >> 4 == 4:
             if p[16:20] not in servers: out.write('leak %.6f %s proto %d\n' % (time.time(), socket.inet_ntoa(p[16:20]), p[9]))
+        elif p[6] == 58 and p[40] in (133, 135, 136): pass  # finding the router on the own link
         else:
             dst = ipaddress.ip_address(p[24:40])
-            if not (dst.is_link_local or dst.is_multicast): out.write('leak %.6f %s ipv6\n' % (time.time(), dst))
+            if not (dst.is_link_local or dst.is_multicast or dst in servers6): out.write('leak %.6f %s ipv6\n' % (time.time(), dst))
 '''
 
 FETCH = r'''
@@ -134,6 +136,7 @@ def wait(fn, seconds, every=1.0):
 
 class Lab:
     explains = None
+    servers6 = ()  # the server's IPv6 addresses, in a lab that has them
 
     def __init__(self, server_pkg, app_pkg, evidence):
         self.work = Path(tempfile.mkdtemp(prefix='chimera-e2e-'))
@@ -190,16 +193,20 @@ class Lab:
                 raise RuntimeError(f'{name} namespace did not start')
             self.holder[name] = p.pid
         self.spawn('internet-service', ['ip', 'netns', 'exec', NS['net'], sys.executable, '-c', WEB_SERVICE, str(self.weblog)])
-        self.capture = self.spawn('capture', ['ip', 'netns', 'exec', NS['isp'], sys.executable, '-c', CAPTURE, str(self.leaklog), SERVER, SERVER2])
+        self.network6()
+        self.capture = self.spawn('capture', ['ip', 'netns', 'exec', NS['isp'], sys.executable, '-c', CAPTURE, str(self.leaklog), SERVER, SERVER2, *self.servers6])
         if not wait(lambda: self.leaklog.exists() and 'ready' in self.leaklog.read_text(), 10, .1):
             raise RuntimeError('packet capture did not start')
         time.sleep(1)
+
+    def network6(self):
+        pass
 
     def inside(self, name, *cmd):
         return ['nsenter', '-t', str(self.holder[name]), '-m', '-n', '--', *cmd]
 
     def fetch(self, path='/', host=WEB, timeout=5):
-        p = run(*self.inside('cli', sys.executable, '-c', FETCH, f'http://{host}{path}', str(timeout)), ok=False, timeout=timeout + 60)
+        p = run(*self.inside('cli', sys.executable, '-c', FETCH, f'http://{f"[{host}]" if ":" in host else host}{path}', str(timeout)), ok=False, timeout=timeout + 60)
         return p.stdout.split() if p.returncode == 0 else None
 
     def move(self, place):

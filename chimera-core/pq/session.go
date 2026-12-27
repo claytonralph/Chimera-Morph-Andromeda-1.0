@@ -214,6 +214,14 @@ func (c *Client) Run(ctx context.Context, recv <-chan []byte) {
 				if err != nil {
 					continue
 				}
+				// From here on the server may have changed its key, and only
+				// its answer tells. If this session ends first, the next one
+				// starts with the new key and has the old one to go back to.
+				if c.Save != nil {
+					ahead := c.Ring
+					ahead.Advance(ex.NextKey(), now)
+					c.Save(ahead)
+				}
 				if err := c.Send(confirm); err == nil {
 					sends, lastSend = 1, now
 				}

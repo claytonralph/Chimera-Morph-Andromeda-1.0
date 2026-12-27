@@ -5,6 +5,7 @@
 package awgadapter
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,6 +90,9 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 	if useWFP && m.tunLUID == 0 {
 		return nil, errors.New("Windows kill switch: native tunnel adapter identity unavailable")
 	}
+	if !useWFP {
+		cfg = withoutIPv6(cfg) // the lockdown script knows IPv4 only
+	}
 	// Resolve hostnames while host DNS is still reachable.
 	endpoints, dns, err := windowsFullTunnelEndpoints(cfg, resolveTransportIP)
 	if err != nil {
@@ -95,6 +100,12 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 			err = fmt.Errorf("%w (the internet is still blocked by an earlier session; use Restore internet, then connect again)", err)
 		}
 		return nil, err
+	}
+	if !useWFP || !hostHasIPv6(iface) {
+		endpoints = slices.DeleteFunc(endpoints, func(e platform.WindowsTransportEndpoint) bool { return e.IP.Is6() })
+		if len(endpoints) == 0 {
+			return nil, errors.New("the server's address needs IPv6, which is not available here")
+		}
 	}
 	setup, err := windowsPowerShellRunner(context.Background(), 45*time.Second)
 	if err != nil {
@@ -109,43 +120,25 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 			return nil, fmt.Errorf("Windows lockdown ownership recovery required: %w", err)
 		}
 	}
-	// Read the physical path before the half-defaults exist, so it cannot
-	// resolve through the tunnel itself.
-	out, err := setup(platform.WindowsPhysicalPathScript(endpoints[0].IP))
-	if err != nil {
-		return nil, fmt.Errorf("physical route to transport endpoint: %w", err)
+	// Read the physical paths before the half-defaults exist, so they cannot
+	// resolve through the tunnel itself. A network can have IPv4, IPv6 or both.
+	physical, err4 := windowsPhysicalPath(endpoints, false, setup)
+	physical6, err6 := windowsPhysicalPath(endpoints, true, setup)
+	if physical.Index == 0 && physical6.Index == 0 {
+		return nil, fmt.Errorf("physical route to transport endpoint: %w", errors.Join(err4, err6))
 	}
-	physical, err := platform.ParseWindowsPhysicalPath(out)
-	if err != nil {
-		return nil, err
+	if errors.Is(err4, errSeveralPaths) || errors.Is(err6, errSeveralPaths) {
+		return nil, errors.Join(err4, err6)
 	}
-	// The default router at this moment: the server is usually behind it.
-	router := physical
-	if r, ok := parseDefaultRoute(ipHelperTable(procGetIpForwardTable)); ok {
+	// The default routers at this moment: the server is usually behind them.
+	router, router6 := physical, physical6
+	if r, ok := defaultRoute4(); ok {
 		router.NextHop, router.Index = r.gateway, r.ifIndex
 	}
-	// One lookup per distinct address: the same server usually appears
-	// several times (direct UDP, QUIC and TLS ports), and each lookup starts
-	// PowerShell.
-	looked := map[netip.Addr]bool{endpoints[0].IP: true}
-	for _, e := range endpoints[1:] {
-		if looked[e.IP] {
-			continue
-		}
-		looked[e.IP] = true
-		out, err := setup(platform.WindowsPhysicalPathScript(e.IP))
-		if err != nil {
-			return nil, err
-		}
-		other, err := platform.ParseWindowsPhysicalPath(out)
-		if err != nil {
-			return nil, err
-		}
-		if other != physical {
-			return nil, errors.New("Windows full tunnel requires all transport endpoints on one physical path")
-		}
+	if r, ok := defaultRoute6(); ok {
+		router6.NextHop, router6.Index = r.gateway, r.ifIndex
 	}
-	plan := platform.WindowsProtectedIPv4Plan{TunnelAlias: iface, Physical: physical, Program: program, Endpoints: endpoints, DNS: dns}
+	plan := platform.WindowsProtectedIPv4Plan{TunnelAlias: iface, Physical: physical, Physical6: physical6, IPv6: carriesIPv6(cfg), Program: program, Endpoints: endpoints, DNS: dns}
 	owner := "Windows Firewall lockdown"
 	verify := func() error { return winstartup.VerifyLocalLockdownInterface(iface) }
 	if useWFP {
@@ -179,70 +172,121 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 	}()
 	owned := cleanup
 	followed := make(chan struct{})
-	serverRoutes := platform.NewWindowsServerRoutes(plan, router)
+	serverRoutes, serverRoutes6 := platform.NewWindowsServerRoutes(plan, router), platform.NewWindowsServerRoutes6(plan, router6)
 	go func() {
 		defer close(followed)
-		m.followWindowsNetwork(ctx, serverRoutes, undo)
+		m.followWindowsNetwork(ctx, undo, &followedRoutes{WindowsServerRoutes: serverRoutes, look: defaultRoute4}, &followedRoutes{WindowsServerRoutes: serverRoutes6, look: defaultRoute6})
 	}()
 	cleanup = func() error {
 		cancel()
 		<-done
 		<-followed
-		return errors.Join(serverRoutes.Restore(undo), owned())
+		return errors.Join(serverRoutes.Restore(undo), serverRoutes6.Restore(undo), owned())
 	}
 	dnsNote := "unchanged (profile has no DNS)"
 	if len(dns) > 0 {
 		dnsNote = fmt.Sprint(dns)
 	}
-	m.log("INFO", "Full tunnel active on %s: Windows kill switch on (%s), IPv4 default via VPN, IPv6 blocked, %d transport exception(s) via %s, DNS %s",
-		iface, owner, len(endpoints), physical.Alias, dnsNote)
+	m.log("INFO", "Full tunnel active on %s: Windows kill switch on (%s), IPv4 default via VPN, %s, %d transport exception(s) via %s, DNS %s",
+		iface, owner, ipv6Note(cfg), len(endpoints), cmp.Or(physical.Alias, physical6.Alias), dnsNote)
 	return cleanup, nil
+}
+
+var errSeveralPaths = errors.New("Windows full tunnel requires all transport endpoints on one physical path")
+
+// windowsPhysicalPath reads the way to the server's addresses of one family,
+// or a zero path and the reason when this network has none. One lookup per
+// distinct address: the same server usually appears several times (direct UDP,
+// QUIC and TLS ports), and each lookup starts PowerShell.
+func windowsPhysicalPath(endpoints []platform.WindowsTransportEndpoint, ipv6 bool, run platform.WindowsRunner) (platform.WindowsPhysicalPath, error) {
+	parse := platform.ParseWindowsPhysicalPath
+	if ipv6 {
+		parse = platform.ParseWindowsPhysicalPath6
+	}
+	var found platform.WindowsPhysicalPath
+	looked := map[netip.Addr]bool{}
+	for _, e := range endpoints {
+		if e.IP.Is6() != ipv6 || looked[e.IP] {
+			continue
+		}
+		looked[e.IP] = true
+		out, err := run(platform.WindowsPhysicalPathScript(e.IP))
+		if err != nil {
+			return platform.WindowsPhysicalPath{}, err
+		}
+		path, err := parse(out)
+		if err != nil {
+			return platform.WindowsPhysicalPath{}, err
+		}
+		if found.Index != 0 && path != found {
+			return found, errSeveralPaths
+		}
+		found = path
+	}
+	return found, nil
+}
+
+func defaultRoute4() (defaultRoute, bool) {
+	return parseDefaultRoute(ipHelperTable(procGetIpForwardTable))
+}
+
+// followedRoutes are the routes to the server's addresses of one family, and
+// where to look for the default router they should follow.
+type followedRoutes struct {
+	*platform.WindowsServerRoutes
+	look          func() (defaultRoute, bool)
+	seen, refused platform.WindowsPhysicalPath
 }
 
 // followWindowsNetwork moves the routes to the server when the device's
 // default route does: another Wi-Fi, or Wi-Fi to cable. Without it the server
 // would stay unreachable until the VPN is turned off and on.
-func (m *Manager) followWindowsNetwork(ctx context.Context, routes *platform.WindowsServerRoutes, run platform.WindowsRunner) {
+func (m *Manager) followWindowsNetwork(ctx context.Context, run platform.WindowsRunner, families ...*followedRoutes) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	var seen, refused platform.WindowsPhysicalPath
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
-		r, ok := parseDefaultRoute(ipHelperTable(procGetIpForwardTable))
-		if !ok {
-			continue // no network at the moment
+		for _, f := range families {
+			m.followRoutes(f, run)
 		}
-		next := platform.WindowsPhysicalPath{Alias: routes.Current().Alias, NextHop: r.gateway, Index: r.ifIndex}
-		if next.Index != routes.Current().Index {
-			ifi, err := net.InterfaceByIndex(int(r.ifIndex))
-			if err != nil {
-				continue
-			}
-			next.Alias = ifi.Name
-		}
-		next = routes.Target(next)
-		if next == routes.Current() {
-			seen = next
-			continue
-		}
-		if next != seen {
-			seen = next // act once it has been the same twice
-			continue
-		}
-		if err := routes.Move(next, run); err != nil {
-			if refused != next {
-				refused = next
-				m.log("WARN", "Mobility: network changed but the route to the server could not follow yet: %v", err)
-			}
-			continue
-		}
-		refused = platform.WindowsPhysicalPath{}
-		m.log("INFO", "Mobility: network changed; the server is now reached via %s", next.Alias)
 	}
+}
+
+func (m *Manager) followRoutes(f *followedRoutes, run platform.WindowsRunner) {
+	r, ok := f.look()
+	if !ok {
+		return // no network of this kind at the moment
+	}
+	next := platform.WindowsPhysicalPath{Alias: f.Current().Alias, NextHop: r.gateway, Index: r.ifIndex}
+	if next.Index != f.Current().Index {
+		ifi, err := net.InterfaceByIndex(int(r.ifIndex))
+		if err != nil {
+			return
+		}
+		next.Alias = ifi.Name
+	}
+	next = f.Target(next)
+	if next == f.Current() {
+		f.seen = next
+		return
+	}
+	if next != f.seen {
+		f.seen = next // act once it has been the same twice
+		return
+	}
+	if err := f.Move(next, run); err != nil {
+		if f.refused != next {
+			f.refused = next
+			m.log("WARN", "Mobility: network changed but the route to the server could not follow yet: %v", err)
+		}
+		return
+	}
+	f.refused = platform.WindowsPhysicalPath{}
+	m.log("INFO", "Mobility: network changed; the server is now reached via %s", next.Alias)
 }
 
 // wfpKillSwitchStage is the guard stage for Chimera's WFP filter session:

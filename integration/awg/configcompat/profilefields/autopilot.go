@@ -142,8 +142,8 @@ func ValidateAutopilot(cfg Config) error {
 			continue
 		}
 		ap, err := CarrierAddr(raw)
-		if err != nil || !ap.Addr().Is4() {
-			return fmt.Errorf("%s must be an IPv4 ip:port literal", name)
+		if err != nil {
+			return fmt.Errorf("%s must be an ip:port literal", name)
 		}
 		addrs[name] = ap
 	}
@@ -182,8 +182,8 @@ func ValidateAutopilot(cfg Config) error {
 		return errors.New("Autopilot client requires PersistentKeepalive between 1 and 30 seconds (it watches the keepalives)")
 	}
 	ep, err := netip.ParseAddrPort(cfg.Peers[0].Endpoint)
-	if err != nil || !ep.Addr().Is4() {
-		return errors.New("Autopilot client requires a literal IPv4 Endpoint")
+	if err != nil || ep.Addr().Is4In6() {
+		return errors.New("Autopilot client requires a literal IP Endpoint")
 	}
 	for name, ap := range addrs {
 		if ap.Addr().IsUnspecified() || ap.Addr().IsLoopback() {

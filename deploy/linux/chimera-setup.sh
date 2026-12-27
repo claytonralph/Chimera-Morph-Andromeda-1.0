@@ -13,6 +13,9 @@
 #                                              before an install: what would clash here
 #   sudo bash chimera-setup.sh update          install the server version next to this
 #                                              script and keep all keys and profiles
+#   sudo bash chimera-setup.sh enable-ipv6     carry the devices' IPv6 traffic too (an
+#                                              install or update does it by itself when
+#                                              this server has IPv6)
 #   sudo bash chimera-setup.sh enable-disguise [--domain NAME] [--site-dir DIR]
 #                                              turn the website disguise on for an
 #                                              earlier install and update its profiles
@@ -44,7 +47,9 @@
 # Full tunnel is the default: the server becomes the devices' internet
 # gateway (forwarding + NAT through its default-route interface, and a DNS
 # relay on the tunnel address), and each profile sends all IPv4 traffic and
-# DNS through Chimera. The app then turns on its kill switch: if the tunnel
+# DNS through Chimera. When this server has IPv6, it does the same for IPv6: each
+# device gets a private IPv6 address in the tunnel, websites see the server's
+# (--no-ipv6 leaves it off; the app then blocks IPv6). The app then turns on its kill switch: if the tunnel
 # drops, the device has no internet instead of leaking. --split-tunnel
 # keeps the old behaviour (only the server's tunnel address is reachable).
 #
@@ -80,7 +85,7 @@
 # Options (install): --port N  --spare-ports "4500 3478"  --endpoint HOST_OR_IP
 #   --extra-addresses "IP IP"
 #   --client NAME  --binary PATH  --no-firewall  --split-tunnel  --no-autopilot
-#   --domain NAME  --site-dir DIR  --no-disguise  --no-obfuscation
+#   --domain NAME  --site-dir DIR  --no-disguise  --no-obfuscation  --no-ipv6
 #
 # Next to other software: ports that another program (or a Docker container,
 # such as Amnezia's) already uses are left to it, and Chimera takes others.
@@ -131,6 +136,8 @@ CLIENT="client1"
 BINARY=""
 FIREWALL=1
 FULL_TUNNEL=1
+IPV6=1                              # 0: --no-ipv6
+TUNNEL_V6=""                        # the tunnel's private IPv6 network (/64), when IPv6 is on
 EGRESS=""
 TUNNEL_DNS="10.203.71.1"
 PQ_PORT=51831                       # post-quantum key renewal, inside the tunnel only
@@ -379,8 +386,7 @@ detect_addresses() {
     fi
   fi
   if [[ -z "${CHIMERA_PUBLIC_IPV6+x}" ]]; then
-    PUBLIC_V6="$( { ip -6 route get 2606:4700:4700::1111 2>/dev/null || true; } | sed -n 's/.* src \([0-9a-fA-F:]*\).*/\1/p' | head -1)"
-    [[ "$PUBLIC_V6" =~ ^(2|3)[0-9a-fA-F]{3}: ]] || PUBLIC_V6=""
+    find_public_v6
   fi
   if [[ -z "$ENDPOINT" ]]; then
     if [[ -n "$PUBLIC_V4" ]]; then ENDPOINT="$PUBLIC_V4"
@@ -393,9 +399,54 @@ detect_addresses() {
     EGRESS="${CHIMERA_EGRESS:-$( { ip -4 route show default 2>/dev/null || true; } | sed -n 's/.* dev \([^ ]*\).*/\1/p' | sort -u)}"
     [[ -n "$EGRESS" && "$EGRESS" != *$'\n'* ]] ||
       die "full tunnel needs one IPv4 default route to share; found '${EGRESS//$'\n'/ }'. Pass --split-tunnel, or set CHIMERA_EGRESS=<interface>"
-    say "internet gateway for devices: via $EGRESS (full tunnel, VPN DNS on $TUNNEL_DNS)"
+    choose_tunnel_v6
+    say "internet gateway for devices: via $EGRESS (full tunnel${TUNNEL_V6:+, IPv4 and IPv6}, VPN DNS on $TUNNEL_DNS)"
   fi
 }
+
+# find_public_v6: this server's own IPv6 address, or nothing. Some systems also
+# have temporary addresses that change every day; profiles need one that stays.
+find_public_v6() {
+  PUBLIC_V6="$( { ip -6 route get 2606:4700:4700::1111 2>/dev/null || true; } | sed -n 's/.* src \([0-9a-fA-F:]*\).*/\1/p' | head -1)"
+  [[ "$PUBLIC_V6" =~ ^(2|3)[0-9a-fA-F]{3}: ]] || { PUBLIC_V6=""; return 0; }
+  local all lasting
+  all="$( { ip -6 -o addr show scope global 2>/dev/null || true; } )"
+  grep -q ' temporary' <<<"$(grep -F " $PUBLIC_V6/" <<<"$all")" || return 0
+  lasting="$(grep -vE ' (temporary|deprecated|tentative|dadfailed)' <<<"$all" | sed -n 's/.* inet6 \([23][0-9a-fA-F]\{3\}:[0-9a-fA-F:]*\)\/.*/\1/p' | head -1)"
+  [[ -z "$lasting" ]] || PUBLIC_V6="$lasting"
+}
+
+# choose_tunnel_v6: a private IPv6 network for the tunnel (random, as RFC 4193
+# asks), if this server can carry IPv6 to the internet.
+choose_tunnel_v6() {
+  TUNNEL_V6=""
+  (( FULL_TUNNEL && IPV6 )) && [[ -n "$PUBLIC_V6" ]] || return 0
+  if [[ -z "${CHIMERA_PUBLIC_IPV6-}" && " $( { ip -6 route show default 2>/dev/null || true; } | sed -n 's/.* dev \([^ ]*\).*/\1/p' | paste -sd' ' -) " != *" $EGRESS "* ]]; then
+    say "IPv6 leaves this server another way than $EGRESS, so devices get IPv4 only."
+    return 0
+  fi
+  TUNNEL_V6="$(od -An -N5 -tx1 /dev/urandom | tr -d ' \n' | sed 's/^\(..\)\(....\)\(....\)$/fd\1:\2:\3:1/')"
+}
+
+# v6_of 10.203.71.N: the same device's IPv6 address in the tunnel.
+v6_of() { printf '%s::%x' "$TUNNEL_V6" "${1##*.}"; }
+
+# with_ipv6 CONF: gives the server and each device in CONF their IPv6 address.
+with_ipv6() {
+  [[ -n "$TUNNEL_V6" ]] || return 0
+  local tmp="$1.v6"
+  without_ipv6 "$1" "$tmp"
+  if ! (umask 077; awk -v net="$SUBNET_PREFIX." -v six="$TUNNEL_V6::" '
+    /^(Address|AllowedIPs) = / && index($3, net) == 1 {
+      split(substr($3, length(net) + 1), a, "/")
+      print $0 ", " six sprintf("%x", a[1]) ($1 == "Address" ? "/64" : "/128"); next }
+    {print}' "$tmp" > "$1.v6b"); then die "IPv6 configuration failed"; fi
+  rm -f "$tmp"
+  mv "$1.v6b" "$1" || die "IPv6 configuration failed"
+}
+
+# without_ipv6 CONF OUT: the peer enrolment tool only accepts IPv4.
+without_ipv6() { (umask 077; sed -E '/^(Address|AllowedIPs) = /s#, *[0-9a-fA-F:]*:[0-9a-fA-F:]*/[0-9]+##g' "$1" > "$2"); }
 
 site_url() { printf "https://%s%s/" "${DOMAIN:-$ENDPOINT}" "$([[ "$AP_TLS_PORT" == 443 ]] || printf ":%s" "$AP_TLS_PORT")"; }
 
@@ -415,9 +466,9 @@ endpoint_pool() {
   for a in $EXTRA_ADDRESSES; do
     for p in "$PORT" $spares; do entries+=("$(host_port "$a" "$p")"); done
   done
-  # The client's full tunnel carries IPv4 only and its kill switch blocks
-  # IPv6, so IPv6 spares are offered to split-tunnel profiles only.
-  if [[ -n "$PUBLIC_V6" && "$primary_ip" != "$PUBLIC_V6" ]] && (( ! FULL_TUNNEL )); then
+  # Apps before 1.0.8 cannot use an IPv6 address of the server with a full
+  # tunnel. They cannot read a profile that carries IPv6 either.
+  if [[ -n "$PUBLIC_V6" && "$primary_ip" != "$PUBLIC_V6" ]] && { (( ! FULL_TUNNEL )) || [[ -n "$TUNNEL_V6" ]]; }; then
     entries+=("$(host_port "$PUBLIC_V6" "$PORT")")
     for p in $spares; do entries+=("$(host_port "$PUBLIC_V6" "$p")"); done
   fi
@@ -507,17 +558,19 @@ add_obfuscation() {
 has_awg_settings() { grep -qiE '^(Jc|Jmin|Jmax|S[1-4]|H[1-4]|HeaderProtectionKey) *=' "$1"; }
 
 write_client_profile() {  # NAME PRIVATE ADDRESS SERVER_PUB POOL PSK PQ(0|1) [AUTOPILOT_LINES_FILE]
-  local name="$1" priv="$2" addr="$3" server_pub="$4" pool="$5" psk="$6" pq="$7" ap="${8:-}" file="$CLIENT_DIR/$1.conf"
+  local name="$1" priv="$2" addr="$3" server_pub="$4" pool="$5" psk="$6" pq="$7" ap="${8:-}" file="$CLIENT_DIR/$1.conf" six="" all="0.0.0.0/0"
+  if [[ -n "$TUNNEL_V6" ]]; then six=", $(v6_of "$addr")/64" all+=", ::/0"; fi
   (umask 077; : > "$file.tmp")
   {
     printf '# Chimera client profile "%s" for %s\n' "$name" "$ENDPOINT"
     printf '# Import it in the Chimera app (Servers > Add server), then press ON.\n'
     printf '# It contains this device'"'"'s private key: keep it private.\n'
+    [[ -z "$TUNNEL_V6" ]] || printf '# It carries IPv6, which needs Chimera 1.0.8 or newer on the device.\n'
     if [[ -f "$OBFS_FILE" ]]; then
-      printf '[Interface]\nPrivateKey = %s\nAddress = %s/24\nMTU = %s\n' "$priv" "$addr" "$OBFS_MTU"
+      printf '[Interface]\nPrivateKey = %s\nAddress = %s/24%s\nMTU = %s\n' "$priv" "$addr" "$six" "$OBFS_MTU"
       cat "$OBFS_FILE"
     else
-      printf '[Interface]\nPrivateKey = %s\nAddress = %s/24\nMTU = 1420\n' "$priv" "$addr"
+      printf '[Interface]\nPrivateKey = %s\nAddress = %s/24%s\nMTU = 1420\n' "$priv" "$addr" "$six"
     fi
     (( FULL_TUNNEL )) && printf 'DNS = %s\n' "$TUNNEL_DNS"
     (( pq )) && printf 'ChimeraPQ = true\nPQControl = %s.1:%s\n' "$SUBNET_PREFIX" "$PQ_PORT"
@@ -530,7 +583,7 @@ write_client_profile() {  # NAME PRIVATE ADDRESS SERVER_PUB POOL PSK PQ(0|1) [AU
     printf '[Peer]\nPublicKey = %s\nPresharedKey = %s\nEndpoint = %s\n' "$server_pub" "$psk" "$(host_port "$ENDPOINT" "$PORT")"
     [[ -n "$pool" ]] && printf 'EndpointPool = %s\n' "$pool"
     if (( FULL_TUNNEL )); then
-      printf 'AllowedIPs = 0.0.0.0/0\n'
+      printf 'AllowedIPs = %s\n' "$all"
     else
       printf 'AllowedIPs = %s.1/32\n' "$SUBNET_PREFIX"
     fi
@@ -569,15 +622,16 @@ issue_autopilot_client() {
 # with_autopilot_block BIN CONF: rewrites CONF with the server's Autopilot
 # block (regenerated from $AUTOPILOT_DIR) at the end of [Interface].
 with_autopilot_block() {
-  local bin="$1" conf="$2" block pins site=()
+  local bin="$1" conf="$2" block pins site=() any=0.0.0.0
+  [[ -z "$PUBLIC_V6" ]] || any="[::]"  # IPv4 and IPv6
   block="$(mktemp "$CONFIG_DIR/.autopilot.XXXXXX")"
   pins="$(paste -sd, "$AUTOPILOT_DIR/pins")"
   [[ -f "$AUTOPILOT_DIR/site.der" ]] && site=(--autopilot-site-dir "$SITE_DIR")
   {
     printf 'ChimeraAutopilot = on\n'
     "$bin" --autopilot-init "$AUTOPILOT_DIR" "${site[@]}"
-    printf 'AutopilotClientPins = %s\nAutopilotQUIC = 0.0.0.0:%s\nAutopilotHTTP3 = 0.0.0.0:%s\nAutopilotTLS = 0.0.0.0:%s\n\n' \
-      "$pins" "$AP_QUIC_PORT" "$AP_HTTP3_PORT" "$AP_TLS_PORT"
+    printf 'AutopilotClientPins = %s\nAutopilotQUIC = %s:%s\nAutopilotHTTP3 = %s:%s\nAutopilotTLS = %s:%s\n\n' \
+      "$pins" "$any" "$AP_QUIC_PORT" "$any" "$AP_HTTP3_PORT" "$any" "$AP_TLS_PORT"
   } > "$block"
   without_autopilot_block "$conf" "$conf.ap"
   awk -v f="$block" 'BEGIN{d=0} /^\[Peer\]/ && !d {while((getline l < f)>0) print l; d=1} {print}' "$conf.ap" > "$conf.tmp"
@@ -631,7 +685,7 @@ write_firewall() {  # SPARES
   {
     printf '#!/bin/bash\n# Written by chimera-setup.sh. Lets the Chimera tunnel through firewalls that\n'
     printf '# use iptables (ufw, Docker). usage: firewall.sh up|down\n'
-    printf 'PORTS=(%s)\nFULL_TUNNEL=%q\nEGRESS=%q\nSERVER=%q\nPQ_PORT=%q\n' "$open6" "$FULL_TUNNEL" "$EGRESS" "$TUNNEL_DNS" "$PQ_PORT"
+    printf 'PORTS=(%s)\nFULL_TUNNEL=%q\nEGRESS=%q\nSERVER=%q\nPQ_PORT=%q\nTUNNEL_V6=%q\n' "$open6" "$FULL_TUNNEL" "$EGRESS" "$TUNNEL_DNS" "$PQ_PORT" "$TUNNEL_V6"
     cat <<'RULES'
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 note=(-m comment --comment chimera)
@@ -643,7 +697,14 @@ apply() {  # TOOL CHAIN RULE...
 all() {
   local tool="$1" i
   for (( i = 0; i < ${#PORTS[@]}; i += 2 )); do apply "$tool" INPUT -p "${PORTS[i]}" --dport "${PORTS[i+1]}"; done
-  [[ "$tool" == iptables* ]] || return 0
+  if [[ "$tool" != iptables* ]]; then
+    if [[ "$FULL_TUNNEL" == 1 && -n "$TUNNEL_V6" ]]; then
+      apply "$tool" INPUT -i chimera0 -p ipv6-icmp
+      apply "$tool" FORWARD -i "$EGRESS" -o chimera0 -m conntrack --ctstate ESTABLISHED,RELATED
+      apply "$tool" FORWARD -i chimera0 -o "$EGRESS"
+    fi
+    return 0
+  fi
   # What the tunnel itself needs. Chimera's own table still decides which of
   # the server's services and addresses a device may reach.
   apply "$tool" INPUT -i chimera0 -d "$SERVER" -p udp --dport "$PQ_PORT"
@@ -826,6 +887,7 @@ cmd_install() {
       --no-autopilot) AUTOPILOT=0; shift;;
       --no-disguise) DISGUISE=0; shift;;
       --no-obfuscation) OBFUSCATION=0; shift;;
+      --no-ipv6) IPV6=0; shift;;
       --domain) DOMAIN="${2,,}"; shift 2;;
       --site-dir) SITE_DIR="$2"; shift 2;;
       *) die "unknown option $1";;
@@ -868,6 +930,7 @@ cmd_install() {
     gen_obfuscation "$stage/obfuscation.conf"
     add_obfuscation "$stage/server.conf" "$stage/obfuscation.conf"
   fi
+  with_ipv6 "$stage/server.conf"
   "$stage/chimera-server" --config "$stage/server.conf" --check >/dev/null || die "generated configuration failed its check"
 
   install -d -m 0700 "$CONFIG_DIR" "$CLIENT_DIR"
@@ -921,7 +984,7 @@ EOF
 # save_setup: what later commands need to know about this install.
 save_setup() {
   local v
-  (umask 077; for v in ENDPOINT PORT SPARES PUBLIC_V4 PUBLIC_V6 SERVER_PUBLIC_KEY FIREWALL FULL_TUNNEL EGRESS AUTOPILOT SITE_DIR EXTRA_ADDRESSES \
+  (umask 077; for v in ENDPOINT PORT SPARES PUBLIC_V4 PUBLIC_V6 SERVER_PUBLIC_KEY FIREWALL FULL_TUNNEL IPV6 TUNNEL_V6 EGRESS AUTOPILOT SITE_DIR EXTRA_ADDRESSES \
     AP_QUIC_PORT AP_HTTP3_PORT AP_TLS_PORT UFW_ADDED FIREWALLD_ADDED FIREWALL_RECORD; do printf '%s=%q\n' "$v" "${!v-}"; done > "$SETUP_ENV.next")
   mv "$SETUP_ENV.next" "$SETUP_ENV"
 }
@@ -960,13 +1023,16 @@ cmd_add_client() {
   next="$CONFIG_DIR/server.conf.next"
   plain="$CONFIG_DIR/server.conf.plain"
   rm -f "$next" "$plain"
-  without_autopilot_block "$SERVER_CONF" "$plain"
+  without_autopilot_block "$SERVER_CONF" "$plain.v6"
+  without_ipv6 "$plain.v6" "$plain"
+  rm -f "$plain.v6"
   "$BIN" ordinary-add --config "$(cd "$CONFIG_DIR" && pwd)/server.conf.plain" --output "$(cd "$CONFIG_DIR" && pwd)/server.conf.next" --peer "$cpub@$addr" >/dev/null ||
     { rm -f "$plain"; die "the server refused the new client"; }
   rm -f "$plain"
   # ordinary-add appended the new device's [Peer] last: give it its own key.
   cpsk="$(gen_psk)"
   printf 'PresharedKey = %s\n' "$cpsk" >> "$next"
+  with_ipv6 "$next"
   grep -qx 'ChimeraPQ = true' "$SERVER_CONF" && pq=1
   if (( AUTOPILOT )); then
     cp -p "$AUTOPILOT_DIR/pins" "$AUTOPILOT_DIR/pins.previous"
@@ -1132,6 +1198,57 @@ cmd_enable_obfuscation() {
   say "import each device's updated profile into the app again: sudo bash $0 show-client NAME"
 }
 
+# turn_on_ipv6: an install without IPv6 gets it, if this server has it. The
+# devices' keys and IPv4 addresses stay; a profile imported earlier goes on
+# working, with IPv4 only.
+turn_on_ipv6() {
+  local next="$CONFIG_DIR/server.conf.next" f pool before
+  if [[ -n "${CHIMERA_PUBLIC_IPV6+x}" ]]; then PUBLIC_V6="$CHIMERA_PUBLIC_IPV6"; else find_public_v6; fi
+  choose_tunnel_v6
+  [[ -n "$TUNNEL_V6" ]] || return 1
+  drop() { rm -f "$next" "$CLIENT_DIR"/*.conf.next; TUNNEL_V6=""; say "$1"; return 1; }
+  cp -p "$SERVER_CONF" "$next"
+  with_ipv6 "$next"
+  if (( AUTOPILOT )); then with_autopilot_block "$BIN" "$next"; fi
+  "$BIN" --config "$next" --check >/dev/null || { drop "IPv6 stays off: the new server configuration failed its check"; return 1; }
+  pool="$(endpoint_pool "$SPARES")"
+  for f in "$CLIENT_DIR"/*.conf; do
+    [[ -e "$f" ]] || continue
+    (umask 077; awk -v p="$pool" -v six="$TUNNEL_V6::" -v net="$SUBNET_PREFIX." '
+      /^Address = / && index($3, net) == 1 { split(substr($3, length(net) + 1), a, "/"); print "Address = " $3 ", " six sprintf("%x", a[1]) "/64"; next }
+      /^AllowedIPs = 0\.0\.0\.0\/0$/ { print "AllowedIPs = 0.0.0.0/0, ::/0"; next }
+      /^EndpointPool = /{next} {print} /^Endpoint = /{ if (p != "") print "EndpointPool = " p }' "$f" > "$f.next")
+    "$BIN" --config "$f.next" --check >/dev/null || { drop "IPv6 stays off: the updated profile $(basename "$f") failed its check"; return 1; }
+  done
+  before="$SERVER_CONF.previous"
+  cp -p "$SERVER_CONF" "$before"
+  mv "$next" "$SERVER_CONF"
+  if [[ -z "$ROOT" ]]; then
+    if (( FIREWALL )); then write_firewall "$SPARES"; fi
+    if ! "$SYSTEMCTL" restart chimera-server.service || ! { sleep 2; "$SYSTEMCTL" is-active --quiet chimera-server.service; }; then
+      mv "$before" "$SERVER_CONF"
+      drop "IPv6 stays off: the server did not start with it" || true
+      if (( FIREWALL )); then write_firewall "$SPARES"; fi
+      "$SYSTEMCTL" restart chimera-server.service || true
+      return 1
+    fi
+  elif (( FIREWALL )); then write_firewall "$SPARES"; fi
+  for f in "$CLIENT_DIR"/*.conf.next; do [[ -e "$f" ]] && mv "$f" "${f%.next}"; done
+  save_setup
+  say "IPv6 is on. Devices go on working as before, with IPv4 only. To give a device IPv6,"
+  say "update its app to 1.0.8 or newer and import its new profile: sudo bash $0 show-client NAME"
+}
+
+cmd_enable_ipv6() {
+  need_root "$@"
+  load_setup
+  [[ -z "$TUNNEL_V6" ]] || die "IPv6 is already on"
+  (( FULL_TUNNEL )) || die "a split tunnel carries no internet traffic, so there is no IPv6 to carry"
+  IPV6=1
+  step "Turning on IPv6 for the devices"
+  turn_on_ipv6 || die "this server has no usable IPv6. Turn it on in your provider's control panel first."
+}
+
 cmd_status() {
   need_root "$@"
   [[ -f "$SETUP_ENV" ]] || die "Chimera is not installed by this script here"
@@ -1140,6 +1257,7 @@ cmd_status() {
   say "Endpoint:     $(host_port "$ENDPOINT" "$PORT")"
   say "Spare ports:  ${SPARES:-none}${PUBLIC_V6:+   IPv6: $PUBLIC_V6}"
   if [[ "${FULL_TUNNEL:-0}" == 1 ]]; then say "Mode:         full tunnel (internet via ${EGRESS:-?}, VPN DNS $TUNNEL_DNS)"; else say "Mode:         split tunnel"; fi
+  if [[ -n "${TUNNEL_V6:-}" ]]; then say "IPv6:         carried for the devices ($TUNNEL_V6::/64 in the tunnel, ${PUBLIC_V6:-?} outside)"; else say "IPv6:         blocked on the devices while the VPN is on"; fi
   if [[ "${AUTOPILOT:-0}" == 1 ]]; then say "Autopilot:    on (QUIC UDP $AP_QUIC_PORT, HTTP/3 UDP $AP_HTTP3_PORT, TLS TCP $AP_TLS_PORT; $(wc -l < "$AUTOPILOT_DIR/pins") device certificate(s))"; else say "Autopilot:    off"; fi
   if grep -qx 'ChimeraPQ = true' "$SERVER_CONF" 2>/dev/null; then say "Post-quantum: on (ML-KEM-768 + X25519 key renewal inside the tunnel, UDP $PQ_PORT)"; else say "Post-quantum: off (install from before 1.0)"; fi
   if [[ -f "$OBFS_FILE" ]]; then say "Obfuscation:  on (AmneziaWG junk packets, padded handshakes, random headers)"; else say "Obfuscation:  off (turn on: sudo bash $0 enable-obfuscation)"; fi
@@ -1238,6 +1356,10 @@ check_installed() {
 
   if (( FULL_TUNNEL )); then
     if [[ "$(cat /proc/sys/net/ipv4/ip_forward)" == 1 ]]; then good "forwarding is on"; else bad "forwarding is off, so devices get no internet" "Fix: sudo bash $0 check --fix"; fi
+    if [[ -n "$TUNNEL_V6" ]]; then
+      if [[ "$(cat /proc/sys/net/ipv6/conf/all/forwarding 2>/dev/null)" == 1 ]]; then good "IPv6 forwarding is on"; else bad "IPv6 forwarding is off, so devices have IPv4 only" "Fix: sudo bash $0 check --fix"; fi
+      if ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1; then good "this server has an IPv6 route to the internet"; else bad "this server has lost its IPv6 route" "Websites still open over IPv4. Check IPv6 in your provider's control panel."; fi
+    fi
     if "$NFT" list table inet chimera_ordinary_gateway >/dev/null 2>&1; then good "the devices' internet gateway is on"; else bad "the devices' internet gateway is off" "Try: sudo systemctl restart chimera-server"; fi
     blockers="$(forwarding_blockers)"
     if [[ -z "$blockers" ]]; then good "no other firewall stops the devices' traffic"; else
@@ -1330,6 +1452,7 @@ cmd_update() {
     die "the new version did not start; the previous one was put back. See: journalctl -u chimera-server -n 50"
   fi
   say "Updated. Devices keep their profiles and reconnect by themselves."
+  if (( FULL_TUNNEL && IPV6 )) && [[ -z "$TUNNEL_V6" ]]; then turn_on_ipv6 || true; fi
   if [[ -z "$ROOT" ]]; then check_installed || true; fi
 }
 
@@ -1363,7 +1486,7 @@ cmd_uninstall() {
 
 case "${1:-install}" in
   install) shift || true; cmd_install "$@";;
-  -h|--help|help) sed -n '3,36p' "$0" | sed 's/^# \{0,1\}//';;
+  -h|--help|help) sed -n '3,39p' "$0" | sed 's/^# \{0,1\}//';;
   --*) cmd_install "$@";;
   add-client) shift; cmd_add_client "$@";;
   add-address) shift; cmd_add_address "$@";;
@@ -1371,8 +1494,9 @@ case "${1:-install}" in
   status) shift; cmd_status "$@";;
   check) shift; cmd_check "$@";;
   update) shift; cmd_update "$@";;
+  enable-ipv6) shift; cmd_enable_ipv6 "$@";;
   enable-disguise) shift; cmd_enable_disguise "$@";;
   enable-obfuscation) shift; cmd_enable_obfuscation "$@";;
   uninstall) shift; cmd_uninstall "$@";;
-  *) die "unknown command $1 (install, add-client, add-address, show-client, status, check, update, enable-disguise, enable-obfuscation, uninstall)";;
+  *) die "unknown command $1 (install, add-client, add-address, show-client, status, check, update, enable-ipv6, enable-disguise, enable-obfuscation, uninstall)";;
 esac

@@ -7,11 +7,13 @@
 #
 #   wsl-server.sh prepare SERVER_PACKAGE.tar.gz PROFILE_OUT   install and write the device profile
 #   wsl-server.sh serve                                       run the server (stays in the foreground)
-#   wsl-server.sh block address A | ports "P P" | udp | internet
+#   wsl-server.sh block address A | ipv4 | ports "P P" | udp | internet
 #   wsl-server.sh unblock
 set -euo pipefail
 work=/opt/chimera-test
 first=198.51.100.10 second=198.51.100.11 web=52.0.0.80
+# IPv6 beside it: the way there leads through $gate6.
+gate6=2a00:1:10::10 first6=2a00:1:20::10 web6=2a00:1:52::80
 case "${1:?command}" in
 prepare)
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
@@ -31,12 +33,21 @@ prepare)
   ip -n internet link set lo up; ip -n internet link set eth0 up
   ip -n internet route add default via 52.0.0.1
   ip route replace 1.1.1.1/32 via "$web"
+  test -e /proc/net/if_inet6 || { echo "no IPv6 in this kernel" >&2; exit 1; }
+  sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.eth0.disable_ipv6=0
+  ip addr replace "$gate6/64" dev eth0 nodad
+  ip addr replace "$first6/128" dev eth0 nodad
+  ip addr replace 2a00:1:52::1/64 dev web0 nodad
+  ip -n internet addr add "$web6/64" dev eth0 nodad
+  ip -n internet -6 route add default via 2a00:1:52::1
   python3 - "$(dirname "$0")/e2e_linux.py" "$work/web.py" <<'PY'
 import re, sys
 source = open(sys.argv[1]).read()
 open(sys.argv[2], 'w').write(re.search(r"WEB_SERVICE = r'''(.*?)'''", source, re.S)[1])
+source = open(sys.argv[1].replace('e2e_linux', 'e2e_ipv6_linux')).read()
+open(sys.argv[2].replace('web.py', 'web6.py'), 'w').write(re.search(r"WEB6_SERVICE = r'''(.*?)'''", source, re.S)[1])
 PY
-  CHIMERA_ROOT="$work/root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4="$first" CHIMERA_PUBLIC_IPV6="" CHIMERA_EGRESS=web0 \
+  CHIMERA_ROOT="$work/root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4="$first" CHIMERA_PUBLIC_IPV6="$first6" CHIMERA_EGRESS=web0 \
     bash "$work/package/chimera-setup.sh" --extra-addresses "$second" > /dev/null
   cp "$work/root/etc/chimera/clients/client1.conf" "$3"
   echo "prepared $("$work/package/chimera-server" version) on $(uname -r), address $(ip -4 -br addr show eth0 | awk '{print $3}')"
@@ -44,6 +55,7 @@ PY
 serve)
   rm -f /etc/resolv.conf; echo "nameserver $web" > /etc/resolv.conf
   ip netns exec internet python3 "$work/web.py" "$work/internet.log" &
+  ip netns exec internet python3 "$work/web6.py" "$web6" 80 &
   nft -f "$work/root/etc/chimera/firewall.nft"
   bash "$work/root/etc/chimera/firewall.sh" up || true
   mkdir -p /run/chimera /var/lib/chimera
@@ -53,6 +65,7 @@ block)
   "$0" unblock
   case "$2" in
     address) rule="ip daddr $3 drop" ;;
+    ipv4) rule="ip daddr { $first, $second } drop" ;;
     ports) rule="udp dport { ${3// /, } } drop" ;;
     udp) rule='meta l4proto udp drop' ;;
     internet) rule='' ;;

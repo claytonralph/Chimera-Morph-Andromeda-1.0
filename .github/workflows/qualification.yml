@@ -57,7 +57,7 @@ jobs:
           # for documentation, so no server ever answers it.
           root="$(mktemp -d)"
           version="$(tr -d '[:space:]' < VERSION)"
-          CHIMERA_ROOT="$root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6= CHIMERA_EGRESS=eth0 \
+          CHIMERA_ROOT="$root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4=203.0.113.7 CHIMERA_PUBLIC_IPV6=2001:db8::7 CHIMERA_EGRESS=eth0 \
             bash "dist/chimera-server-$version-linux-amd64/chimera-setup.sh" --extra-addresses 203.0.113.8 > /dev/null
           mkdir upload
           cp dist/*.tar.gz dist/*.zip upload/
@@ -99,6 +99,8 @@ jobs:
           sudo modprobe tun || test -c /dev/net/tun
       - name: Connect, block, recover and crash with leak capture
         run: sudo python3 -B tools/ci/e2e_linux.py server app evidence
+      - name: IPv6 through the VPN, and the VPN over IPv6
+        run: sudo python3 -B tools/ci/e2e_ipv6_linux.py server app evidence/ipv6
       - name: The server next to Docker, ufw, firewalld and busy ports
         run: |
           # Installed for its programs only; the host's own firewall stays off.
@@ -137,7 +139,7 @@ jobs:
           mkdir server
           tar -xzf packages/chimera-server-*-linux-${{ matrix.arch }}.tar.gz -C server --strip-components=1
           # The version people have now, to update it as they would.
-          old=1.0.6
+          old=1.0.7
           curl -fsSL --retry 3 -o old.tar.gz "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-server-$old-linux-${{ matrix.arch }}.tar.gz"
           mkdir older
           tar -xzf old.tar.gz -C older --strip-components=1
@@ -174,7 +176,7 @@ jobs:
           Expand-Archive $zip.FullName -DestinationPath unpacked
           $package = (Get-ChildItem unpacked -Directory).FullName
           # The version people have now, to update it as they would.
-          $old = '1.0.6'
+          $old = '1.0.7'
           Invoke-WebRequest -UseBasicParsing "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-$old-windows-${{ matrix.arch }}.zip" -OutFile old.zip
           Expand-Archive old.zip -DestinationPath older
           $older = (Get-ChildItem older -Directory).FullName
