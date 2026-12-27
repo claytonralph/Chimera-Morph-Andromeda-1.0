@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,7 +20,6 @@ import (
 	"chimera.dev/platform"
 	"chimera.dev/platform/wfpguard"
 	"chimera.dev/winstartup"
-	"golang.org/x/sys/windows"
 )
 
 const windowsLockdownScriptName = "Set-ChimeraLockdown.ps1"
@@ -49,23 +47,20 @@ func windowsLockdownInstalled() bool {
 	return err == nil
 }
 
-// windowsPowerShellRunner runs one bounded native command with the built-in
-// PowerShell from the trusted system directory, never PATH.
+// windowsPowerShellRunner runs bounded native commands in the application's
+// PowerShell session.
 func windowsPowerShellRunner(parent context.Context, timeout time.Duration) (platform.WindowsRunner, error) {
-	dir, err := windows.GetSystemDirectory()
-	if err != nil || !filepath.IsAbs(dir) {
-		return nil, fmt.Errorf("resolve native PowerShell: %v", err)
+	shell, err := platform.NativeWindowsShell()
+	if err != nil {
+		return nil, err
 	}
-	ps := filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
+	run := shell.Runner(parent, timeout)
 	return func(script string) (string, error) {
-		ctx, cancel := context.WithTimeout(parent, timeout)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-			"-Command", "$ErrorActionPreference='Stop'; "+script).CombinedOutput()
+		out, err := run(script)
 		if err != nil {
-			return string(out), fmt.Errorf("PowerShell: %w: %s", err, strings.TrimSpace(redactBackendLog(string(out))))
+			err = errors.New(redactBackendLog(err.Error()))
 		}
-		return strings.TrimSpace(string(out)), nil
+		return out, err
 	}, nil
 }
 
@@ -143,7 +138,7 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 	verify := func() error { return winstartup.VerifyLocalLockdownInterface(iface) }
 	if useWFP {
 		owner = "WFP filters"
-		stage, verifyWFP := wfpKillSwitchStage(m.tunLUID, program, endpoints)
+		stage, verifyWFP := wfpKillSwitchStage(m.tunLUID, program, endpoints, m.keepBlocked.Load)
 		plan.Guard, verify = &stage, verifyWFP
 	} else {
 		plan.LockdownScript = script
@@ -292,7 +287,7 @@ func (m *Manager) followRoutes(f *followedRoutes, run platform.WindowsRunner) {
 // wfpKillSwitchStage is the guard stage for Chimera's WFP filter session:
 // everything is blocked except the tunnel adapter, loopback, DHCP and
 // chimera.exe's own transport endpoints. verify fails until Apply succeeded.
-func wfpKillSwitchStage(luid uint64, program string, endpoints []platform.WindowsTransportEndpoint) (platform.ProtectedIPv4Stage, func() error) {
+func wfpKillSwitchStage(luid uint64, program string, endpoints []platform.WindowsTransportEndpoint, keep func() bool) (platform.ProtectedIPv4Stage, func() error) {
 	var guard *wfpguard.Guard
 	verify := func() error {
 		if guard == nil {
@@ -307,7 +302,12 @@ func wfpKillSwitchStage(luid uint64, program string, endpoints []platform.Window
 				return nil, fmt.Errorf("WFP kill switch: %w", err)
 			}
 			guard = g
-			return g.Close, nil
+			return func() error {
+				if keep() {
+					return g.Release()
+				}
+				return g.Close()
+			}, nil
 		},
 		Verify: func(context.Context) error { return verify() },
 	}, verify

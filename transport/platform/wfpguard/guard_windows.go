@@ -274,7 +274,13 @@ func (g *Guard) Verify() error {
 // Close removes the filters and retires the handle once. An unsuccessful close is retained rather
 // than returning false success on later calls. The resulting native state
 // is uncertain, and cannot be advertised as protected or cleaned up.
-func (g *Guard) Close() error {
+func (g *Guard) Close() error { return g.close(true) }
+
+// Release gives up the kill switch but leaves its filters in place, for the
+// next Enable to replace or Clear to remove.
+func (g *Guard) Release() error { return g.close(false) }
+
+func (g *Guard) close(remove bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closeAttempted {
@@ -282,7 +288,9 @@ func (g *Guard) Close() error {
 	}
 	g.closeAttempted = true
 	if g.session != 0 {
-		if err := runTransaction(g.session, removeAll); err != nil {
+		if !remove {
+			// The filters are not tied to this session.
+		} else if err := runTransaction(g.session, removeAll); err != nil {
 			g.closeErr = fmt.Errorf("remove WFP kill switch: %w", err)
 		}
 		if err := fwpmEngineClose0(g.session); err != nil {

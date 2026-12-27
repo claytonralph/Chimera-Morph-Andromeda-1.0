@@ -27,10 +27,12 @@ type applicationStatus struct {
 	contracts.Status
 	// BlockedByEarlierSession: a crashed session's kill switch still blocks the
 	// internet. The user can connect again or restore the internet.
-	BlockedByEarlierSession bool                     `json:"blocked_by_earlier_session"`
-	Readiness               applicationReadiness     `json:"readiness"`
-	Health                  *h.Snapshot              `json:"health,omitempty"`
-	ProcessResources        *processresources.Report `json:"process_resources,omitempty"`
+	BlockedByEarlierSession bool                 `json:"blocked_by_earlier_session"`
+	Readiness               applicationReadiness `json:"readiness"`
+	// Backup is set while Chimera moves to or uses a backup server.
+	Backup           *backupView              `json:"backup,omitempty"`
+	Health           *h.Snapshot              `json:"health,omitempty"`
+	ProcessResources *processresources.Report `json:"process_resources,omitempty"`
 }
 
 func describeApplicationStatus(s contracts.Status, closing, diagnosticsWired bool) applicationStatus {

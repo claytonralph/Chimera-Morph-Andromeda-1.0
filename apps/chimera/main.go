@@ -67,9 +67,17 @@ type appServer struct {
 	blockedByEarlier bool
 	settingsMu       sync.Mutex
 	setHiding        func(string) error
-	setupJob         serverSetupJob
-	autostartState   func() bool // tests replace these two
-	autostartSet     func(bool) error
+	// Backup servers. blockHeld (lifecycleMu): the kill switch of a session
+	// that has ended is still up, on purpose. backupMu guards the watcher.
+	keepBlocked    func(bool)
+	networkPresent func() bool
+	blockHeld      bool
+	backupMu       sync.Mutex
+	backupCancel   context.CancelFunc
+	backupState    *backupView
+	setupJob       serverSetupJob
+	autostartState func() bool // tests replace these two
+	autostartSet   func(bool) error
 }
 
 func main() {
@@ -302,6 +310,9 @@ func (a *appServer) status(w http.ResponseWriter, r *http.Request) {
 	// Status polling is observational. Do not queue it behind connection
 	// admission, cleanup, or another status read.
 	if !a.lifecycleMu.TryLock() {
+		if a.writeMovingStatus(w) {
+			return
+		}
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "application lifecycle busy", http.StatusServiceUnavailable)
 		return
@@ -321,6 +332,11 @@ func (a *appServer) statusLocked() applicationStatus {
 	}
 	out := describeApplicationStatus(s, a.closing, a.diagnostics != nil && a.refreshDiagnostics != nil)
 	out.BlockedByEarlierSession = a.blockedByEarlier && !s.Active
+	out.Backup = a.backupNow()
+	if a.blockHeld && !s.Active && !a.closing && s.ConnectionState == "disconnected" {
+		// Between two tries: still on, and OFF has something to end.
+		out.Active, out.ConnectionState = true, "switching_server"
+	}
 	// Publish canonical health alongside the same lifecycle-serialised status.
 	// No extra backend polling or security decisions occur on a status read.
 	out.attachDiagnostic(a.currentDiagnosticLocked(out, time.Now()))
@@ -392,9 +408,20 @@ func (r lifecycleResponse) write(w http.ResponseWriter) {
 }
 
 func (a *appServer) startConnection(ctx context.Context, req connectionRequest) lifecycleResponse {
-	config, iface, record := req.Config, req.Interface, req.RecordEndurance
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
+	if a.blockHeld {
+		return lifecycleError(http.StatusConflict, "Chimera is moving to another server; press OFF first")
+	}
+	result := a.connectLocked(ctx, req)
+	if result.code == 0 {
+		a.watchServer(req)
+	}
+	return result
+}
+
+func (a *appServer) connectLocked(ctx context.Context, req connectionRequest) lifecycleResponse {
+	config, iface, record := req.Config, req.Interface, req.RecordEndurance
 	// A queued connect that was abandoned before admission must not start a
 	// new session. Once admitted, the host remains responsible for cleanup.
 	if ctx.Err() != nil {
@@ -463,6 +490,7 @@ func (a *appServer) disconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *appServer) stopConnection() lifecycleResponse {
+	a.stopWatchingServer() // before waiting for a move to end
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
 	if a.closing {
@@ -471,8 +499,12 @@ func (a *appServer) stopConnection() lifecycleResponse {
 	if a.endurance != nil {
 		a.endurance.stop()
 	}
+	a.stopWatchingServer() // or one that began while waiting
 	if err := a.disconnectManaged(); err != nil {
 		return lifecycleError(http.StatusInternalServerError, err.Error())
+	}
+	if err := a.releaseHeldBlock(); err != nil {
+		return lifecycleError(http.StatusInternalServerError, "the internet is still blocked: "+err.Error())
 	}
 	return lifecycleResponse{status: a.statusLocked()}
 }
@@ -511,6 +543,7 @@ func (a *appServer) quit(w http.ResponseWriter, r *http.Request) {
 // Serialize shutdown with connect. Never advertise successful teardown if
 // the manager reports an unresolved cleanup failure.
 func (a *appServer) beginShutdown() (bool, error) {
+	a.stopWatchingServer()
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
 	if a.closing {
@@ -522,6 +555,10 @@ func (a *appServer) beginShutdown() (bool, error) {
 	if err := a.disconnectManaged(); err != nil {
 		return false, err
 	}
+	if err := a.releaseHeldBlock(); err != nil {
+		return false, err
+	}
+	a.stopWatchingServer()
 	a.closing = true
 	return true, nil
 }

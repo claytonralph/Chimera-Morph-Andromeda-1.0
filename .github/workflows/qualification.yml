@@ -101,6 +101,8 @@ jobs:
         run: sudo python3 -B tools/ci/e2e_linux.py server app evidence
       - name: IPv6 through the VPN, and the VPN over IPv6
         run: sudo python3 -B tools/ci/e2e_ipv6_linux.py server app evidence/ipv6
+      - name: A backup server takes over
+        run: sudo python3 -B tools/ci/e2e_backup_linux.py server app evidence/backup
       - name: The server next to Docker, ufw, firewalld and busy ports
         run: |
           # Installed for its programs only; the host's own firewall stays off.
@@ -139,7 +141,7 @@ jobs:
           mkdir server
           tar -xzf packages/chimera-server-*-linux-${{ matrix.arch }}.tar.gz -C server --strip-components=1
           # The version people have now, to update it as they would.
-          old=1.0.7
+          old=1.0.8
           curl -fsSL --retry 3 -o old.tar.gz "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-server-$old-linux-${{ matrix.arch }}.tar.gz"
           mkdir older
           tar -xzf old.tar.gz -C older --strip-components=1
@@ -176,7 +178,7 @@ jobs:
           Expand-Archive $zip.FullName -DestinationPath unpacked
           $package = (Get-ChildItem unpacked -Directory).FullName
           # The version people have now, to update it as they would.
-          $old = '1.0.7'
+          $old = '1.0.8'
           Invoke-WebRequest -UseBasicParsing "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-$old-windows-${{ matrix.arch }}.zip" -OutFile old.zip
           Expand-Archive old.zip -DestinationPath older
           $older = (Get-ChildItem older -Directory).FullName
@@ -194,7 +196,7 @@ jobs:
     needs: packages
     # WSL 2 needs nested virtualisation, which only the AMD64 machines have.
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -208,9 +210,16 @@ jobs:
         run: |
           $env:WSL_UTF8 = '1'
           wsl.exe --version
-          wsl.exe --install Ubuntu-24.04 --no-launch
-          wsl.exe -d Ubuntu-24.04 -u root -- uname -a
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # The download fails or stalls now and then.
+          foreach ($Try in 1..4) {
+            $Install = Start-Process wsl.exe -ArgumentList '--install', 'Ubuntu-24.04', '--no-launch' -PassThru -NoNewWindow
+            if (-not $Install.WaitForExit(240000)) { $Install.Kill() }
+            wsl.exe -d Ubuntu-24.04 -u root -- uname -a
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            wsl.exe --unregister Ubuntu-24.04
+            Start-Sleep (20 * $Try)
+          }
+          exit 1
       - name: Browse through the tunnel while connections are cut
         shell: powershell
         run: |

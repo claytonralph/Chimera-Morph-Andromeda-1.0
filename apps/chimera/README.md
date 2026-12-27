@@ -29,6 +29,10 @@ only administrators can change), turn the VPN on when it starts, and [hide
 traffic patterns](../../docs/TRAFFIC-HIDING.md). On Linux, `sudo ./chimera` prints
 the page address of the app that is already running.
 
+**A backup server** can take over when the chosen one stops answering: save at
+least two servers and tick the box under **Settings**. The internet stays
+blocked while the app moves, and the first page says which server is in use.
+
 The server setup also works from a terminal. The password is read from
 `CHIMERA_SSH_PASSWORD`; with `--key` it is the key's passphrase:
 

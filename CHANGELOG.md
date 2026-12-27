@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.9
+
+A backup server that takes over by itself, and a faster ON for Windows.
+
+- New: **backup servers**. If the server in use stops answering, or loses its own internet connection, the app moves to another of your saved servers. The kill switch stays up during the move, so nothing leaks. Turn it on under Settings; you need at least two saved servers.
+- The move takes up to a minute, because Autopilot looks for other ways to the same server first. It stays with the backup while that works; OFF and ON go back to the server you chose.
+- A saved server is only used as a backup if its profile protects as much as the chosen one, and gives the server's address as numbers instead of a name.
+- **Windows: ON is about three times as fast**, 7 to 9 seconds instead of 21 to 31 on the test machines. The app runs its network commands in one PowerShell session instead of starting PowerShell for each of them.
+- Works with servers and apps from 1.0.3 on. Servers need no update for this.
+
 ## 1.0.8
 
 IPv6 goes through the VPN, and the VPN works over IPv6.

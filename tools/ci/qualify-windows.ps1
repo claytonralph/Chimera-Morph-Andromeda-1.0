@@ -109,7 +109,10 @@ try {
     Write-Host "MTU properties: $((Get-NetIPInterface | Select-Object -First 1 | Get-Member -Name 'NlMtu*' | ForEach-Object Name) -join ', ')"
     $Connect = @{ config = [string](Get-Content -Raw $ProfilePath) }
     $Session = Start-App 'app'
+    $Watch = [Diagnostics.Stopwatch]::StartNew()
     $Status = Invoke-App $Session '/api/connect' $Connect
+    $On = [math]::Round($Watch.Elapsed.TotalSeconds, 1)
+    Check 'ON takes less than 15 s' ($On -lt 15) "$On s"
     Check 'ON starts a full tunnel with the kill switch' ($Status.full_tunnel -and $Status.kill_switch) "full_tunnel=$($Status.full_tunnel) kill_switch=$($Status.kill_switch) dns=$($Status.vpn_dns_configured)"
     # Every IPv6 packet goes into the tunnel, whether this machine has an IPv6
     # network or not.

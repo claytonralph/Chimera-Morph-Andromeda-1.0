@@ -5,15 +5,23 @@
 # WSL on the Windows test machine, with a small "internet" behind it (one
 # website, a DNS server, the address the app asks for its internet check).
 #
-#   wsl-server.sh prepare SERVER_PACKAGE.tar.gz PROFILE_OUT   install and write the device profile
+#   wsl-server.sh prepare SERVER_PACKAGE.tar.gz PROFILE_OUT BACKUP_PROFILE_OUT   install both servers, write their profiles
 #   wsl-server.sh serve                                       run the server (stays in the foreground)
-#   wsl-server.sh block address A | ipv4 | ports "P P" | udp | internet
+#   wsl-server.sh block address A | main | ipv4 | ports "P P" | udp | internet
 #   wsl-server.sh unblock
 set -euo pipefail
 work=/opt/chimera-test
 first=198.51.100.10 second=198.51.100.11 web=52.0.0.80
 # IPv6 beside it: the way there leads through $gate6.
 gate6=2a00:1:10::10 first6=2a00:1:20::10 web6=2a00:1:52::80
+# A second server, on a machine of its own behind this one.
+backup=198.51.101.10
+setup() { # setup ROOT IPV4 IPV6 EGRESS OPTIONS...
+  local root="$1" v4="$2" v6="$3" egress="$4"; shift 4
+  mkdir -p "$root"
+  CHIMERA_ROOT="$root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4="$v4" CHIMERA_PUBLIC_IPV6="$v6" CHIMERA_EGRESS="$egress" \
+    bash "$work/package/chimera-setup.sh" "$@" > /dev/null
+}
 case "${1:?command}" in
 prepare)
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
@@ -47,9 +55,17 @@ open(sys.argv[2], 'w').write(re.search(r"WEB_SERVICE = r'''(.*?)'''", source, re
 source = open(sys.argv[1].replace('e2e_linux', 'e2e_ipv6_linux')).read()
 open(sys.argv[2].replace('web.py', 'web6.py'), 'w').write(re.search(r"WEB6_SERVICE = r'''(.*?)'''", source, re.S)[1])
 PY
-  CHIMERA_ROOT="$work/root" SYSTEMCTL=true CHIMERA_PUBLIC_IPV4="$first" CHIMERA_PUBLIC_IPV6="$first6" CHIMERA_EGRESS=web0 \
-    bash "$work/package/chimera-setup.sh" --extra-addresses "$second" > /dev/null
+  ip netns del backup 2>/dev/null || true
+  ip netns add backup
+  ip link add back0 type veth peer name eth0 netns backup
+  ip addr add 198.51.101.1/24 dev back0; ip link set back0 up
+  ip -n backup addr add "$backup/24" dev eth0
+  ip -n backup link set lo up; ip -n backup link set eth0 up
+  ip -n backup route add default via 198.51.101.1
+  setup "$work/root" "$first" "$first6" web0 --extra-addresses "$second"
+  setup "$work/backup" "$backup" "" eth0
   cp "$work/root/etc/chimera/clients/client1.conf" "$3"
+  cp "$work/backup/etc/chimera/clients/client1.conf" "$4"
   echo "prepared $("$work/package/chimera-server" version) on $(uname -r), address $(ip -4 -br addr show eth0 | awk '{print $3}')"
   ;;
 serve)
@@ -59,12 +75,16 @@ serve)
   nft -f "$work/root/etc/chimera/firewall.nft"
   bash "$work/root/etc/chimera/firewall.sh" up || true
   mkdir -p /run/chimera /var/lib/chimera
+  ip netns exec backup nft -f "$work/backup/etc/chimera/firewall.nft"
+  ip netns exec backup bash "$work/backup/etc/chimera/firewall.sh" up || true
+  ip netns exec backup unshare -m bash -c "mount --make-rprivate /; mount -t tmpfs tmpfs /run; exec $work/backup/usr/local/sbin/chimera-server --config $work/backup/etc/chimera/server.conf --interface chimera0 --gateway eth0" &
   exec "$work/root/usr/local/sbin/chimera-server" --config "$work/root/etc/chimera/server.conf" --interface chimera0 --gateway web0 --endurance-probe
   ;;
 block)
   "$0" unblock
   case "$2" in
     address) rule="ip daddr $3 drop" ;;
+    main) rule="ip daddr { $first, $second } drop; add rule inet censor in iifname eth0 ip6 daddr $first6 drop" ;;
     ipv4) rule="ip daddr { $first, $second } drop" ;;
     ports) rule="udp dport { ${3// /, } } drop" ;;
     udp) rule='meta l4proto udp drop' ;;

@@ -19,6 +19,9 @@ type appSettings struct {
 	Hiding string `json:"hiding"`
 	// AutoConnect turns the VPN on when Chimera starts.
 	AutoConnect bool `json:"auto_connect"`
+	// Backup lets Chimera move to another saved server when the chosen one
+	// stops answering.
+	Backup bool `json:"backup"`
 }
 
 const settingsMaxBytes = 4096

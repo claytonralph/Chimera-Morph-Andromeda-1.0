@@ -43,6 +43,7 @@ type Manager struct {
 	ipv6                  bool        // the full tunnel carries IPv6 too
 	vpnDNSConfigured      bool        // set only after the native full-tunnel owner succeeds
 	fullTunnelGuardLost   atomic.Bool // Windows kill switch failed re-verification
+	keepBlocked           atomic.Bool // between two servers: the kill switch outlives the session
 	tunLUID               uint64      // native Windows adapter LUID of the current tunnel (0 elsewhere)
 	pq                    *pqSession  // post-quantum key renewal of the current session
 	dev                   *awgdevice.Device
@@ -175,6 +176,7 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 	if _, err := net.InterfaceByName(interfaceName); err == nil {
 		return errors.New("tunnel interface already exists; refusing to modify an existing adapter")
 	}
+	warmNativeShell() // it takes a moment, and so does the adapter
 	baseTun, err := awgtun.CreateTUN(interfaceName, cfg.Interface.MTU)
 	if err != nil {
 		m.lastErr = err.Error()

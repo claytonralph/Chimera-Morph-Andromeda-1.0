@@ -532,6 +532,16 @@ test('what happens to IPv6 is shown while the VPN is on',async()=>{
     }
 });
 
+test('a move to a backup server is explained',async()=>{
+    const f=fixture();
+    for(const [state,backup,want] of [['switching_server',{server:'Two',instead_of:'One',switching:true},/^Moving to Two\. Your internet stays blocked/],['switching_server',{server:'Two',instead_of:'One',switching:false},/^Moving to Two/],['authenticated',{server:'Two',instead_of:'One',switching:false},/^Using Two, because One stopped working/],['authenticated',undefined,/^$/]]){
+        const t=f.run('refresh()');
+        await finish(f,f.next('/api/status'),{...status(state,true),connected:state==='authenticated',backup});await t;
+        assert.match(f.get('backupnote').textContent,want);
+        assert.equal(f.get('disconnect').disabled,false,'OFF must work during a move');
+    }
+});
+
 test('a block left by a crashed session is announced and restored only on confirmation',async()=>{
     const f=fixture();let task=f.run('refresh()');
     await finish(f,f.next('/api/status'),{...status(),blocked_by_earlier_session:true});await task;

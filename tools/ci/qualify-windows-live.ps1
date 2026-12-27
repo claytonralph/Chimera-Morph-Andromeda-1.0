@@ -68,9 +68,9 @@ function Measure-Gap([int]$Seconds) {
     }
     [math]::Round([math]::Max($Longest, $Watch.Elapsed.TotalSeconds - $Last), 1)
 }
-function Invoke-App([string]$Path, $Body = $null) {
+function Invoke-App([string]$Path, $Body = $null, [string]$Method = 'POST') {
     $Request = @{ Uri = $script:Session.Origin + $Path; Headers = @{ Authorization = "Bearer $($script:Session.Token)"; Origin = $script:Session.Origin }; TimeoutSec = 120; UseBasicParsing = $true }
-    if ($null -ne $Body) { $Request.Method = 'POST'; $Request.ContentType = 'application/json'; $Request.Body = ($Body | ConvertTo-Json -Compress) }
+    if ($null -ne $Body) { $Request.Method = $Method; $Request.ContentType = 'application/json'; $Request.Body = ($Body | ConvertTo-Json -Compress -Depth 5) }
     (Invoke-WebRequest @Request).Content | ConvertFrom-Json
 }
 function Wait-Status([scriptblock]$Wanted, [int]$Seconds) {
@@ -98,14 +98,16 @@ function Show-Ready { "on $($Now = (Invoke-App '/api/status').autopilot; $Now.ac
 $script:Session = $null; $Server = $null; $Failure = ''
 try {
     $Profile1 = Join-Path $Evidence 'throwaway.conf'
-    New-Item -ItemType File -Force $Profile1 | Out-Null
-    Write-Host (Invoke-Server @('prepare', (ConvertTo-WslPath $ServerPackage), (ConvertTo-WslPath $Profile1)))
-    $Config = [string](Get-Content -Raw $Profile1)
-    Remove-Item $Profile1
+    $Profile2 = Join-Path $Evidence 'throwaway-backup.conf'
+    New-Item -ItemType File -Force $Profile1, $Profile2 | Out-Null
+    Write-Host (Invoke-Server @('prepare', (ConvertTo-WslPath $ServerPackage), (ConvertTo-WslPath $Profile1), (ConvertTo-WslPath $Profile2)))
+    $Config = ([string](Get-Content -Raw $Profile1)).Trim()
+    $Backup = ([string](Get-Content -Raw $Profile2)).Trim()
+    Remove-Item $Profile1, $Profile2
     $Server = Start-Process wsl.exe -ArgumentList '-d', $Distribution, '-u', 'root', '--', 'bash', $Script, 'serve' -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $Evidence 'server.txt') -RedirectStandardError (Join-Path $Evidence 'server-errors.txt')
     $Address = ((& wsl.exe -d $Distribution -u root -- ip -4 -o addr show eth0) -match 'inet ' | ForEach-Object { [regex]::Match($_, 'inet ([\d.]+)/').Groups[1].Value } | Where-Object { $_ -notlike '198.51.100.*' } | Select-Object -First 1)
     $Interface = (Find-NetRoute -RemoteIPAddress $Address | Where-Object NextHop | Select-Object -First 1).InterfaceIndex
-    New-NetRoute -DestinationPrefix '198.51.100.0/24' -InterfaceIndex $Interface -NextHop $Address -PolicyStore ActiveStore | Out-Null
+    foreach ($Net in '198.51.100.0/24', '198.51.101.0/24') { New-NetRoute -DestinationPrefix $Net -InterfaceIndex $Interface -NextHop $Address -PolicyStore ActiveStore | Out-Null }
     # This machine gets an IPv6 network of its own, with a router.
     New-NetIPAddress -InterfaceIndex $Interface -IPAddress $Own6 -PrefixLength 64 -PolicyStore ActiveStore | Out-Null
     New-NetRoute -DestinationPrefix '::/0' -InterfaceIndex $Interface -NextHop '2a00:1:10::10' -PolicyStore ActiveStore | Out-Null
@@ -122,8 +124,11 @@ try {
         Start-Sleep -Milliseconds 500
         if ("$(Get-Content -Raw $Out -ErrorAction SilentlyContinue)" -match '(http://[\d.]+:\d+)/?#(\S+)') { $script:Session = @{ Process = $Process; Origin = $Matches[1]; Token = $Matches[2] } }
     }
+    $Watch = [Diagnostics.Stopwatch]::StartNew()
     $Status = Invoke-App '/api/connect' @{ config = $Config }
+    $On = [math]::Round($Watch.Elapsed.TotalSeconds, 1)
     Check 'ON starts a full tunnel with the kill switch' ($Status.full_tunnel -and $Status.kill_switch)
+    Check 'ON takes less than 15 s' ($On -lt 15) "$On s"
     $Took = Wait-Page 40
     Check 'browsing works through the server' ($Took -ge 0) "$Took s after ON"
     $Said = Wait-Page6 $Behind6 15
@@ -184,6 +189,33 @@ try {
     $Seen = @(1..3 | ForEach-Object { Get-Page6 } | Where-Object { $_ })
     Check 'a profile without IPv6: IPv4 works and IPv6 is blocked' ((Wait-Page 10) -ge 0 -and $Seen.Count -eq 0 -and $Status.ipv6 -eq 'blocked') "the app says $($Status.ipv6); seen: $($Seen -join ', ')"
     $null = Invoke-App '/api/disconnect' @{}
+
+    # The server goes away altogether: the backup takes over, and no request
+    # finds the way outside meanwhile. The IPv6 website is a witness, because
+    # this machine can open it without the VPN.
+    Start-Sleep 12
+    $null = Invoke-App '/api/servers' @{ version = 1; selected = 0; profiles = @(@{ name = 'Main'; config = $Config }, @{ name = 'Spare'; config = $Backup }) } 'PUT'
+    $Status = Invoke-App '/api/settings' @{ backup = $true }
+    Check 'backup server: the setting is kept' ($Status.backup -eq $true)
+    Connect-App
+    $null = Invoke-Server @('block', 'main')
+    $Watch = [Diagnostics.Stopwatch]::StartNew(); $Outside = 0; $Asked = 0; $Page = ''
+    while ($Watch.Elapsed.TotalSeconds -lt 100 -and $Page -ne '198.51.101.10') {
+        $Asked++
+        if (Get-Page 400 $Web6) { $Outside++ }
+        $Page = Get-Page 700
+    }
+    $Took = [math]::Round($Watch.Elapsed.TotalSeconds, 1)
+    # The tunnel carries traffic a moment before the app has checked it all.
+    $null = Wait-Status { param($s) $s.backup -and -not $s.backup.switching } 30
+    $Status = Invoke-App '/api/status'
+    Check 'backup server: it takes over' ($Page -eq '198.51.101.10') "$Took s after the first server was cut off"
+    Check 'backup server: the app says so' ($Status.backup.server -eq 'Spare' -and $Status.backup.instead_of -eq 'Main' -and $Status.kill_switch) "$($Status.backup | ConvertTo-Json -Compress)"
+    Check 'backup server: nothing went outside the VPN meanwhile' ($Outside -eq 0 -and $Asked -gt 10) "$Outside of $Asked requests"
+    if ($Page -ne '198.51.101.10') { Show-Decisions 'backup server' }
+    $null = Invoke-App '/api/disconnect' @{}
+    $null = Invoke-Server @('unblock')
+    Check 'backup server: OFF gives the internet back' (Wait-Page6 $Own6 20) (Get-Page6)
 }
 catch { $Failure = "$_ $($_.ScriptStackTrace)"; Check 'scenario completed' $false $Failure }
 finally {

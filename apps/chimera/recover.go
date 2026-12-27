@@ -39,6 +39,10 @@ func (a *appServer) refreshBlockedLocked() {
 		a.blockedByEarlier = false // the block, if any, is this session's own
 		return
 	}
+	if a.blockHeld {
+		a.blockedByEarlier = false // kept on purpose, between two servers
+		return
+	}
 	left, err := a.blockLeftBehind()
 	if err != nil {
 		if a.logs != nil {
@@ -70,7 +74,7 @@ func (a *appServer) restoreInternet() lifecycleResponse {
 		return lifecycleError(http.StatusConflict, "shutdown in progress")
 	case a.restoreHost == nil:
 		return lifecycleError(http.StatusServiceUnavailable, "restore is unavailable")
-	case a.manager.Status().Active || a.directWatchStop != nil:
+	case a.manager.Status().Active || a.directWatchStop != nil || a.blockHeld:
 		return lifecycleError(http.StatusConflict, "Chimera is on; press OFF first")
 	case a.directCleanupFailed:
 		return lifecycleError(http.StatusConflict, "the last session did not close cleanly; restart Chimera, then restore")

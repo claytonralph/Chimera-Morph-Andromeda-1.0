@@ -129,6 +129,7 @@ type fullTunnelOwner struct {
 	ops    ng.Operations
 	cfg    ng.Config
 	static bool
+	keep   func() bool // leave the barrier for the next session
 	stop   chan struct{}
 	done   chan struct{}
 }
@@ -171,7 +172,7 @@ func resolvedAvailable() bool {
 // clearStaleFullTunnel removes Chimera-owned state from an earlier run that
 // did not disconnect cleanly. It touches only Chimera's reserved priorities,
 // table and nftables table.
-func clearStaleFullTunnel(logf func(string, string, ...any)) error {
+func clearStaleFullTunnel(logf func(string, string, ...any), keepGuard bool) error {
 	if restored, err := restoreStaticDNS(); err != nil {
 		return fmt.Errorf("restore stale VPN DNS before new session: %w", err)
 	} else if restored && logf != nil {
@@ -186,6 +187,9 @@ func clearStaleFullTunnel(logf func(string, string, ...any)) error {
 			}
 		}
 		_, _ = ipOutput(fam, "route", "flush", "table", strconv.Itoa(ng.DefaultRouteTable))
+	}
+	if keepGuard {
+		return nil
 	}
 	ops := ng.Operations{R: ng.ExecRunner{}}
 	if present, err := ops.GuardPresent(); err == nil && present {
@@ -356,7 +360,7 @@ func applyStaticDNS(servers []string) error {
 }
 
 func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error) {
-	if err := clearStaleFullTunnel(m.log); err != nil {
+	if err := clearStaleFullTunnel(m.log, m.keepBlocked.Load()); err != nil {
 		return nil, err
 	}
 	gc := ng.Config{Tunnel: iface, TransportUID: os.Geteuid(), RouteIPv4: true, RouteIPv6: carriesIPv6(cfg)}
@@ -422,8 +426,19 @@ func (m *Manager) startFullTunnel(iface string, cfg Config) (func() error, error
 	if err := gc.Validate(); err != nil {
 		return nil, fmt.Errorf("full tunnel plan: %w", err)
 	}
-	o := &fullTunnelOwner{ops: ng.Operations{R: ng.ExecRunner{}}, cfg: gc, static: static}
-	if err := o.ops.InstallGuard(gc); err != nil {
+	o := &fullTunnelOwner{ops: ng.Operations{R: ng.ExecRunner{}}, cfg: gc, static: static, keep: m.keepBlocked.Load}
+	install := o.ops.InstallGuard
+	if m.keepBlocked.Load() {
+		// The last session's barrier is still up: replace it, never remove it.
+		present, err := o.ops.GuardPresent()
+		if err != nil {
+			return nil, fmt.Errorf("kill switch: %w", err)
+		}
+		if present {
+			install = o.replaceGuard
+		}
+	}
+	if err := install(gc); err != nil {
 		return nil, fmt.Errorf("kill switch: %w", err)
 	}
 	if err := ng.VerifyInterface(gc); err != nil {
@@ -552,6 +567,9 @@ func (o *fullTunnelOwner) close() error {
 	}
 	if err := o.ops.ClearRoutes(o.cfg); err != nil {
 		errs = append(errs, fmt.Errorf("remove full-tunnel routes: %w", err))
+	}
+	if len(errs) == 0 && o.keep != nil && o.keep() {
+		return nil
 	}
 	if len(errs) == 0 {
 		if err := o.ops.RemoveGuard(); err != nil {
