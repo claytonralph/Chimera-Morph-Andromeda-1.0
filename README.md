@@ -116,20 +116,20 @@ pip install chimera-morph
 
 ## Verification and status
 
-![v1.0.6 release verification: 19/19 CI, qualification and release jobs and 13/13 module jobs passed](docs/media/chimera-v106-evidence.svg)
+![v1.0.7 release verification: 19/19 CI, qualification and release jobs and 13/13 module jobs passed](docs/media/chimera-v107-evidence.svg)
 
-Automated evidence for the **v1.0.6 release commit** [`babca6b`](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/commit/babca6bedf2ad7cf662fa4b72881c0d719d35c39):
+Automated evidence for the **v1.0.7 release commit** [`71bc6d6`](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/commit/71bc6d6af5a3219538839c7a7dfcd8feb9d8305d):
 
-[CI](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/51993290291) **3/3** · [Qualification](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/51993289029) **15/15** · [Release packaging](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/52004806336) **1/1** · [Module workflow](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/52004811973) **13/13**
+[CI](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/52039801056) **3/3** · [Qualification](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/52039800680) **15/15** · [Release packaging](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/52091306815) **1/1** · [Module workflow](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/actions/runs/52091310403) **13/13**
 
 | Verified in automated testing | Outstanding validation |
 | :--- | :--- |
 | Linux client/server tunnel, DNS, recovery, mobility and packet-capture leak checks in isolated networks | Windows browsing through a server across the internet |
-| Windows installation, tunnel adapter, kill switch, crash recovery and network changes; on AMD64 also browsing and tunnel changes through a real server on the same machine | Real mobile or censored networks and long-duration operation |
-| Server installation, update, second device, restart and removal, also next to Docker, ufw and firewalld; native AMD64 and ARM64 qualification | Independent security review and code signing |
+| Windows installation, update and removal, tunnel adapter, kill switch, crash recovery and network changes; on AMD64 also browsing and tunnel changes through a real server on the same machine | Real mobile or censored networks and long-duration operation |
+| Server installation (also from the app over SSH), update, second device, restart and removal, also next to Docker, ufw and firewalld; native AMD64 and ARM64 qualification | Independent security review and code signing |
 | Race tests, static analysis, fuzzing and a scan for known reachable vulnerabilities | Broader real-world interoperability |
 
-The v1.0.6 scan found no known reachable vulnerabilities. This is a scoped scan result, not a claim that the software is vulnerability-free. See [project status](docs/PROJECT-STATUS.md), [release qualification](docs/RELEASE-QUALIFICATION.md) and the [release page](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/tag/v1.0.6).
+The v1.0.7 scan found no known reachable vulnerabilities. This is a scoped scan result, not a claim that the software is vulnerability-free. See [project status](docs/PROJECT-STATUS.md), [release qualification](docs/RELEASE-QUALIFICATION.md) and the [release page](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/tag/v1.0.7).
 
 ## Build from source
 
