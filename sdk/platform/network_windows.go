@@ -11,8 +11,6 @@ import (
 	c "github.com/claytonralph/Chimera-Morph-Andromeda-1.0/sdk/contracts"
 	"golang.org/x/sys/windows"
 	"net"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -79,8 +77,8 @@ func ConfigureOwnedWindowsNetwork(ctx context.Context, plan c.NetworkPlan, verif
 	return configureNativeWindowsNetwork(ctx, plan, verify)
 }
 
-// Each command starts PowerShell and loads its networking module, which can
-// take well over ten seconds the first time on a slow or busy machine.
+// The first command starts PowerShell and loads its networking module, which can
+// take well over ten seconds on a slow or busy machine.
 const nativeCommandTimeout = 60 * time.Second
 
 func configureNativeWindowsNetwork(ctx context.Context, plan c.NetworkPlan, verify func() error) (func() error, error) {
@@ -90,29 +88,13 @@ func configureNativeWindowsNetwork(ctx context.Context, plan c.NetworkPlan, veri
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	dir, err := windows.GetSystemDirectory()
+	shell, err := NativeWindowsShell()
 	if err != nil {
-		return nil, fmt.Errorf("resolve native PowerShell: %w", err)
-	}
-	exe := filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
-	runner := func(parent context.Context) WindowsRunner {
-		return func(script string) (string, error) {
-			ctx, cancel := context.WithTimeout(parent, nativeCommandTimeout)
-			defer cancel()
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			cmd := exec.CommandContext(ctx, exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; "+script)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				return string(out), fmt.Errorf("PowerShell network configuration: %w: %s", err, strings.TrimSpace(string(out)))
-			}
-			return strings.TrimSpace(string(out)), nil
-		}
+		return nil, err
 	}
 	// The owned interface must remain allocated until cleanup completes.
 	// Each compensation is bounded independently, even if the request times out.
-	setup, undo := runner(ctx), runner(context.Background())
+	setup, undo := shell.Runner(ctx, nativeCommandTimeout), shell.Runner(context.Background(), nativeCommandTimeout)
 	if err := validate(plan); err != nil {
 		return nil, err
 	}
@@ -162,7 +144,7 @@ func configureNativeWindowsNetwork(ctx context.Context, plan c.NetworkPlan, veri
 		readCtx, cancel := context.WithTimeout(ctx, nativeAddressReadinessTimeout)
 		defer cancel()
 		// The readiness deadline also bounds each native readback subprocess.
-		read, _ := guardWindowsNetworkRunners(check, runner(readCtx), undo)
+		read, _ := guardWindowsNetworkRunners(check, shell.Runner(readCtx, nativeCommandTimeout), undo)
 		return confirmWindowsNetworkPlanContext(readCtx, plan, index, read)
 	})
 }
