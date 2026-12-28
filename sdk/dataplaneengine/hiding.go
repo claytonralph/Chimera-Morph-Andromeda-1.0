@@ -261,6 +261,9 @@ func (h *Hiding[K]) Received(k K, count int) {
 		return
 	}
 	p := h.find(k)
+	if p == nil {
+		return // the tunnel is closing
+	}
 	if !h.server {
 		h.answer(k, p, count, false)
 		return
@@ -279,6 +282,9 @@ func (h *Hiding[K]) Take(k K, packet []byte) bool {
 		return false
 	}
 	p := h.find(k)
+	if p == nil {
+		return false // the tunnel is closing
+	}
 	now := time.Now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
