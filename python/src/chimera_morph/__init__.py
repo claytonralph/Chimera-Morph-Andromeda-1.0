@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlsplit
 
 __all__ = ["Chimera", "ChimeraError"]
-__version__ = "1.0.9"
+__version__ = "1.1.0"
 
 _URL = re.compile(r"(http://[\w.\[\]:]+)/?#(\S+)")
 
@@ -72,7 +72,7 @@ class Chimera:
     def launch(cls, program: Union[str, "os.PathLike[str]"], timeout: float = 30) -> "Chimera":
         """Start the app at ``program`` without its browser window.
 
-        Needs administrator rights on Windows and root on Linux, as the app
+        Needs administrator rights on Windows and root on Mac and Linux, as the app
         does. Leaving a ``with`` block, or :meth:`quit`, turns the VPN off and
         closes the app again.
         """

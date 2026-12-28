@@ -597,30 +597,3 @@ func RecoverStaleResolver(logf func(string, string, ...any)) error {
 	}
 	return nil
 }
-
-// rebindAfterRoam re-opens the VPN sockets after the physical network
-// changed, so the next packets leave through the new interface.
-func (m *Manager) rebindAfterRoam(cfg Config) {
-	m.mu.Lock()
-	dev := m.dev
-	m.mu.Unlock()
-	if dev == nil {
-		return
-	}
-	if err := reopenSockets(dev, 5, 200*time.Millisecond); err != nil {
-		m.log("WARN", "Mobility: socket rebind after network change failed: %v", err)
-	}
-	if c := cfg.Interface.Carrier.Mode; c != "" && c != "direct" {
-		return // managed carriers re-establish through their own supervisor
-	}
-	// Re-set direct endpoints so the cached source address of the old
-	// network is dropped and the next packet is routed afresh.
-	for _, p := range cfg.Peers {
-		if p.Endpoint == "" {
-			continue
-		}
-		if err := dev.IpcSet("public_key=" + p.PublicKey + "\nupdate_only=true\nendpoint=" + p.Endpoint + "\n"); err != nil {
-			m.log("WARN", "Mobility: endpoint refresh failed: %v", err)
-		}
-	}
-}

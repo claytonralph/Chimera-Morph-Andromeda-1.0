@@ -1,0 +1,26 @@
+CHIMERA FOR MAC
+
+1. Drag Chimera into the Applications folder.
+2. Open Chimera from Applications. The first time, macOS says that it cannot
+   check who made it, because Chimera is not registered with Apple. Close that
+   window, then open System Settings > Privacy & Security, scroll down to
+   "Chimera was blocked" and choose "Open Anyway".
+3. Enter your Mac's password when macOS asks. Chimera needs it to set up the
+   VPN and the kill switch; macOS asks for it, Chimera never sees it.
+4. Your browser opens the Chimera page. Import your device profile, press ON.
+
+Works on macOS 13 or later, on Apple and Intel processors.
+
+To check the download: compare its SHA-256 with SHA256SUMS on the release page.
+In Terminal: shasum -a 256 the-downloaded-file.dmg
+
+To quit: use "Quit" on the Chimera page. Closing the page keeps the VPN on.
+
+If the internet stays blocked after a crash, open Chimera and choose
+"Restore internet", or restart the Mac.
+
+To remove Chimera: switch off "Start Chimera with the computer" on the
+Settings page, quit, and drag Chimera from Applications to the Trash.
+
+Source code, licenses and help:
+https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0

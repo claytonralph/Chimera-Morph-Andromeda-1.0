@@ -6,16 +6,17 @@ Control the [Chimera VPN](https://github.com/claytonralph/Chimera-Morph-Andromed
 pip install chimera-morph
 ```
 
-**You also need the Chimera app** for Windows or Linux from the [releases page](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases), and a profile (`.conf`) from your own Chimera server. This package contains no VPN of its own. It needs nothing else: Python 3.9 or newer, no other packages.
+**You also need the Chimera app** for Windows, Mac or Linux from the [releases page](https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases), and a profile (`.conf`) from your own Chimera server. This package contains no VPN of its own. It needs nothing else: Python 3.9 or newer, no other packages.
 
 ## Use it
 
-Run Python as administrator (Windows) or root (Linux), as the app itself needs that.
+Run Python as administrator (Windows) or root (Mac and Linux), as the app itself needs that.
 
 ```python
 from chimera_morph import Chimera
 
 with Chimera.launch("/opt/chimera/chimera") as vpn:   # on Windows: r"C:\Program Files\Chimera\chimera.exe"
+                                                      # on a Mac: "/Applications/Chimera.app/Contents/MacOS/Chimera"
     vpn.connect("client1.conf")
     status = vpn.wait_healthy()
     print("transport:", status["autopilot"]["active"])
@@ -56,4 +57,4 @@ CHIMERA_URL='http://127.0.0.1:41234#token' chimera-morph status
 
 ## Status
 
-Experimental. There has been no independent security review. Made for Chimera 1.0.9. Apache License 2.0.
+Experimental. There has been no independent security review. Made for Chimera 1.1.0. Apache License 2.0.

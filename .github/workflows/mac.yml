@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The macOS app: unit tests, the package, and the whole VPN on real Macs,
+# against two servers and a website in a small Linux machine beside the app.
+name: Mac
+
+on:
+  push:
+    branches: ['qualification/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+  GOPROXY: https://proxy.golang.org
+  GOSUMDB: sum.golang.org
+
+jobs:
+  lab:
+    name: The internet for the test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          check-latest: false
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - name: Build the server and the machine it runs in
+        run: |
+          go mod download all
+          python3 -B tools/prepare_awg.py
+          python3 -B tools/prepare_quic.py
+          tools/ci/package-server.sh dist amd64
+          tools/ci/mac-lab-image.sh "$(ls -d dist/chimera-server-*-linux-amd64)" lab
+      - name: Try the machine here first
+        run: |
+          sudo apt-get install -qy --no-install-recommends qemu-system-x86 > /dev/null
+          mkdir -p try
+          PYTHONPATH=tools/ci timeout 300 python3 -B - <<'P'
+          from pathlib import Path
+          import e2e_mac as e
+          m = e.Machine(Path('lab').resolve(), Path('try').resolve())
+          ok = m.ready(240)
+          print(m.text()[-4000:])
+          assert ok, 'the lab machine did not start'
+          assert set(m('profiles')) == {'srv', 'srv2'}
+          print(m('run', 'ip netns exec isp ip -br addr; ip netns exec srv ip -br addr; cat /lab/srv.log | tail -20'))
+          m.p.kill()
+          P
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-lab
+          path: lab
+          retention-days: 1
+          compression-level: 0
+
+  app:
+    name: Mac app (tests and package)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          check-latest: false
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - name: Prepare the verified AmneziaWG and quic-go modules
+        run: |
+          go mod download all
+          python3 -B tools/prepare_awg.py
+          python3 -B tools/prepare_quic.py
+      - name: Unit tests
+        run: |
+          go list -m -f '{{.Dir}}/...' | xargs go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' | xargs go test -count=1
+      - name: Package
+        run: tools/ci/package-app.sh dist macos
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-app
+          path: |
+            dist/*.dmg
+            dist/*.sha256
+          retention-days: 3
+
+  vpn:
+    name: Mac VPN (${{ matrix.os }})
+    needs: [lab, app]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: got
+      - name: Install the app as a person would
+        run: |
+          (cd got/mac-app && shasum -a 256 -c ./*.sha256)
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/dmg got/mac-app/*.dmg
+          ls -la /tmp/dmg
+          cp -R /tmp/dmg/Chimera.app /Applications/
+          hdiutil detach /tmp/dmg
+          lipo -archs /Applications/Chimera.app/Contents/MacOS/Chimera
+          codesign -dv /Applications/Chimera.app
+      - name: Open it as a person would
+        run: |
+          # Nobody is here to type the password that macOS asks for.
+          sudo security authorizationdb read system.privilege.admin > /tmp/rule.plist
+          sudo security authorizationdb write system.privilege.admin allow
+          pgrep -x Safari && exit 1
+          running="/var/root/Library/Application Support/Chimera/running.json"
+          open /Applications/Chimera.app
+          for _ in $(seq 40); do sleep 1; sudo test -s "$running" && break; done
+          ps -axo user,command | grep '[C]himera.app/Contents/MacOS/Chimera --elevated' | tee /tmp/ps.txt
+          grep -q '^root ' /tmp/ps.txt
+          port="$(sudo cat "$running" | sed 's|.*127.0.0.1:\([0-9]*\).*|\1|')"
+          for _ in $(seq 60); do sleep 1; lsof -nP -iTCP:"$port" 2>/dev/null | grep -v '^COMMAND' && break; done
+          lsof -nP -iTCP:"$port" | grep -v COMMAND | grep -v '^Chimera'
+          if ps -axo command | grep -v grep | grep -q "$(sudo cat "$running" | sed 's|.*#\([^"]*\)".*|\1|')"; then echo "the private address is in a command line"; exit 1; fi
+          echo "A second start shows the first one."
+          before="$(pgrep -f 'MacOS/Chimera --elevated' | wc -l)"
+          open /Applications/Chimera.app; sleep 12
+          [ "$(pgrep -f 'MacOS/Chimera --elevated' | wc -l)" = "$before" ]
+          sudo pkill -TERM -f 'MacOS/Chimera --elevated'; sleep 5
+          ! sudo test -e "$running"
+          killall Safari || true
+          sudo security authorizationdb write system.privilege.admin < /tmp/rule.plist
+      - name: Install QEMU
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          if [ "$(uname -m)" = arm64 ]; then
+            brew install qemu > /tmp/brew.log 2>&1 || { tail -20 /tmp/brew.log; exit 1; }
+          else
+            # Homebrew has no ready QEMU for Intel Macs any more; MacPorts has.
+            gh release download --repo macports/macports-base --pattern '*-15-Sequoia.pkg' --dir /tmp/ports
+            sudo installer -pkg /tmp/ports/*.pkg -target / > /dev/null
+            sudo /opt/local/bin/port -N -b install qemu > /tmp/port.log 2>&1 || { tail -40 /tmp/port.log; exit 1; }
+            sudo ln -sf /opt/local/bin/qemu-system-x86_64 /usr/local/bin/
+          fi
+          qemu-system-x86_64 --version
+      - name: Whole VPN
+        run: sudo python3 -B tools/ci/e2e_mac.py got/mac-lab /Applications/Chimera.app/Contents/MacOS/Chimera evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mac-evidence-${{ matrix.os }}
+          path: evidence
+          retention-days: 7

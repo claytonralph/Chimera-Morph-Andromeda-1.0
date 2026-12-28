@@ -13,6 +13,10 @@ func (b *Brain) Starting() bool {
 	return !b.established && !b.trial && !b.waiting && !b.offline && !b.hedging && b.cur != ""
 }
 
+// Waiting reports that every transport failed lately and none is due yet. The
+// one in use may be dead; a connection that opens meanwhile is worth a move.
+func (b *Brain) Waiting() bool { return b.waiting && !b.offline }
+
 // Trying reports a trial of a cheaper transport on the live tunnel.
 func (b *Brain) Trying() bool { return b.trial && !b.established }
 

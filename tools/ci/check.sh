@@ -48,10 +48,12 @@ packages_for() {
 package_list="$(packages_for "$(go env GOOS)")"
 linux_list="$(packages_for linux)"
 windows_list="$(packages_for windows)"
-[[ -n "$package_list" && -n "$linux_list" && -n "$windows_list" ]] || { echo "empty package inventory" >&2; exit 1; }
+mac_list="$(packages_for darwin)"
+[[ -n "$package_list" && -n "$linux_list" && -n "$windows_list" && -n "$mac_list" ]] || { echo "empty package inventory" >&2; exit 1; }
 mapfile -t PACKAGES <<< "$package_list"
 mapfile -t LINUX_PACKAGES <<< "$linux_list"
 mapfile -t WINDOWS_PACKAGES <<< "$windows_list"
+mapfile -t MAC_PACKAGES <<< "$mac_list"
 echo "workspace packages: ${#PACKAGES[@]} here, ${#LINUX_PACKAGES[@]} linux, ${#WINDOWS_PACKAGES[@]} windows"
 
 for step in "${steps[@]}"; do
@@ -68,17 +70,19 @@ for step in "${steps[@]}"; do
     fi
     ;;
   vet)
-    section "go vet (linux, windows)"
+    section "go vet (linux, windows, macos)"
     GOOS=linux go vet "${LINUX_PACKAGES[@]}"
     GOOS=windows go vet "${WINDOWS_PACKAGES[@]}"
+    GOOS=darwin go vet "${MAC_PACKAGES[@]}"
     section "go vet with the opt-in test tags (linux, windows)"
     GOOS=linux go vet -tags chimeraintegration,chimera_native_acceptance "${LINUX_PACKAGES[@]}"
     GOOS=windows go vet -tags chimeraintegration,chimera_native_acceptance "${WINDOWS_PACKAGES[@]}"
     ;;
   staticcheck)
-    section "staticcheck (linux, windows)"
+    section "staticcheck (linux, windows, macos)"
     GOOS=linux "$STATICCHECK" "${LINUX_PACKAGES[@]}"
     GOOS=windows "$STATICCHECK" "${WINDOWS_PACKAGES[@]}"
+    GOOS=darwin "$STATICCHECK" "${MAC_PACKAGES[@]}"
     ;;
   test)
     section "go test (race=$RACE)"

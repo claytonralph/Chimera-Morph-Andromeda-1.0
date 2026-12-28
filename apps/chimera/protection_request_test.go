@@ -24,11 +24,12 @@ func protectionProfile(extra, allowed string) string {
 
 func TestProtectionRequestPreservesPlatformGate(t *testing.T) {
 	full := connectionRequest{Config: protectionProfile("DNS = 10.8.0.1", "0.0.0.0/0"), RequireFullTunnel: true, RequireNetguard: true, RequireDNSProtection: true}
-	if runtime.GOOS != "linux" && unmetProtectionRequest(full) == "" {
+	supported := runtime.GOOS == "linux" || runtime.GOOS == "darwin"
+	if !supported && unmetProtectionRequest(full) == "" {
 		t.Fatal("unsupported platform must retain protected admission gate")
 	}
-	if runtime.GOOS == "linux" && unmetProtectionRequest(full) != "" {
-		t.Fatalf("Linux full tunnel request rejected: %s", unmetProtectionRequest(full))
+	if supported && unmetProtectionRequest(full) != "" {
+		t.Fatalf("full tunnel request rejected: %s", unmetProtectionRequest(full))
 	}
 	split := connectionRequest{Config: protectionProfile("", "10.8.0.0/24"), RequireFullTunnel: true}
 	if unmetProtectionRequest(split) == "" {

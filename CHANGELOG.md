@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.0
+
+Chimera for Mac.
+
+- New: **the Mac app**, for Apple and Intel processors, macOS 13 or later. It is the same app with the same page: full tunnel with the kill switch, VPN DNS, Autopilot with all its transports, IPv6, post-quantum key renewal, hiding of traffic patterns, backup servers, server setup, and starting with the computer.
+- The kill switch uses the Mac's own packet filter and adds to its rules without changing them. Your DNS settings are not changed either: Chimera adds an entry of its own and takes it away again. If something else removes one of the two while the VPN is on, Chimera puts it back within seconds.
+- After a crash the internet stays blocked until you press ON or **Restore internet**, or restart the Mac.
+- macOS warns when you open the app the first time, because it is not registered with Apple. The [Mac guide](docs/MAC.md) says how to allow it.
+- Known limit on a Mac: connections that Safari and Apple's own programs had open before ON are cut by macOS, but each can still send a last packet to the website it was connected to.
+- All systems: fix the tunnel staying on a dead connection for a minute or more. It happened when the network blocked the connection within a second or two of a move to it, although another one was ready. In our lab, 78 such blocks in a row were each passed in under 10 seconds.
+- Linux: when the computer changes from one network card to another, the tunnel is no longer pointed back at the profile's first address while it is using another one.
+- All systems and the server: fix a possible crash when the tunnel closes while traffic patterns are being hidden and packets are still arriving.
+- Servers need no update to work with this version, and existing profiles work on a Mac. If you hide traffic patterns, update the server as well.
+
 ## 1.0.9
 
 A backup server that takes over by itself, and a faster ON for Windows.

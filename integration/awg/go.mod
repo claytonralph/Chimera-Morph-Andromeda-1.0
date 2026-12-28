@@ -22,6 +22,7 @@ require (
 	chimera.dev/winsecret v0.8.259-dev.1
 	chimera.dev/winstartup v0.0.0
 	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261116
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.47.0
 )
 

@@ -10,12 +10,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"chimera.dev/pq"
 )
 
 // pqStoreDir holds renewed keys: root-only, beside the DNS backup.
-var pqStoreDir = "/var/lib/chimera/pq"
+var pqStoreDir = defaultPQStoreDir(runtime.GOOS)
+
+func defaultPQStoreDir(goos string) string {
+	if goos == "darwin" {
+		return "/var/db/chimera/pq" // macOS has no /var/lib
+	}
+	return "/var/lib/chimera/pq"
+}
 
 func pqStorePath() string { return filepath.Join(pqStoreDir, "keys.json") }
 

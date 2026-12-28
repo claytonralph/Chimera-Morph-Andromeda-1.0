@@ -374,8 +374,8 @@ func (r *autopilotRun) watch(now time.Time) bool {
 	if r.tunnels < 2 {
 		return false
 	}
-	starting := r.brain.Starting()
-	if !starting && !r.brain.Settled() {
+	starting, waiting := r.brain.Starting(), r.brain.Waiting()
+	if !starting && !waiting && !r.brain.Settled() {
 		if r.brain.Trying() && now.Sub(w.sentAt) >= watchAskEvery {
 			w.sentAt = now
 			r.probe.send()
@@ -389,12 +389,9 @@ func (r *autopilotRun) watch(now time.Time) bool {
 		if !r.anyReady() {
 			return false
 		}
-		return r.hop(now, starting)
+		return r.hop(now, starting || waiting)
 	}
 	if starting {
-		if w.last.After(r.activated) {
-			return false // something arrived: the brain will see it at its next look
-		}
 		if now.Sub(w.sentAt) >= watchAskEvery {
 			// Ask: a session that is still alive sends nothing by itself.
 			if w.sentAt.IsZero() && carrier == nil {
@@ -403,7 +400,14 @@ func (r *autopilotRun) watch(now time.Time) bool {
 			w.sentAt = now
 			r.probe.send()
 		}
-		if now.Sub(r.activated) < startWait(carrier != nil, r.handshakeSince(r.activated.Add(-startHandshake))) {
+		// When something arrives, the brain sees it at its next look, and the
+		// path is no longer starting. If it dies before that look, the silence
+		// counts from the last thing that came.
+		since := r.activated
+		if w.last.After(since) {
+			since = w.last
+		}
+		if now.Sub(since) < startWait(carrier != nil, r.handshakeSince(r.activated.Add(-startHandshake))) {
 			return false
 		}
 		return r.hop(now, true)
@@ -424,7 +428,7 @@ func (r *autopilotRun) watch(now time.Time) bool {
 	if w.sent < 4 || now.Sub(w.asked) < max(watchPatience, 3*r.brain.RTT()) {
 		return false
 	}
-	return r.hop(now, false)
+	return r.hop(now, waiting)
 }
 
 // startWait is how long a path just chosen may stay silent. A handshake only

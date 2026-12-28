@@ -141,7 +141,7 @@ jobs:
           mkdir server
           tar -xzf packages/chimera-server-*-linux-${{ matrix.arch }}.tar.gz -C server --strip-components=1
           # The version people have now, to update it as they would.
-          old=1.0.8
+          old=1.0.9
           curl -fsSL --retry 3 -o old.tar.gz "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-server-$old-linux-${{ matrix.arch }}.tar.gz"
           mkdir older
           tar -xzf old.tar.gz -C older --strip-components=1
@@ -178,7 +178,7 @@ jobs:
           Expand-Archive $zip.FullName -DestinationPath unpacked
           $package = (Get-ChildItem unpacked -Directory).FullName
           # The version people have now, to update it as they would.
-          $old = '1.0.8'
+          $old = '1.0.9'
           Invoke-WebRequest -UseBasicParsing "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-$old-windows-${{ matrix.arch }}.zip" -OutFile old.zip
           Expand-Archive old.zip -DestinationPath older
           $older = (Get-ChildItem older -Directory).FullName

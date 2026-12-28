@@ -9,7 +9,7 @@ repository [README](../../README.md).
 The app serves a private control page on the loopback address, protected by a
 random token in the page address. On Windows it asks for administrator rights
 (the tunnel adapter, routes and kill switch need them) and opens the page in
-the browser. On Linux run it with `sudo` and open the address it prints.
+the browser. On a Mac it asks for the password and opens the page as well. On Linux run it with `sudo` and open the address it prints.
 
 Under **Servers**, either import a device profile, or choose **Set up a new
 server** and enter the address and password of a fresh Linux server: the app
@@ -21,12 +21,13 @@ tunnel that replaces the device's preshared key every 20 minutes; the page
 shows when the key was last renewed). Saved
 servers are kept in the user's configuration folder, next to Autopilot's
 per-network memory: encrypted for the current user with DPAPI on Windows, and
-in an owner-only file on Linux.
+in an owner-only file on Linux and, for the administrator, on a Mac.
 
 **Settings** can start Chimera with the computer (a scheduled task on Windows,
 the systemd service `chimera-app` on Linux; the program has to be in a folder
 only administrators can change), turn the VPN on when it starts, and [hide
-traffic patterns](../../docs/TRAFFIC-HIDING.md). On Linux, `sudo ./chimera` prints
+traffic patterns](../../docs/TRAFFIC-HIDING.md). A Mac uses a launch daemon and
+a copy of the program that only root can change. On Linux, `sudo ./chimera` prints
 the page address of the app that is already running.
 
 **A backup server** can take over when the chosen one stops answering: save at
@@ -47,10 +48,11 @@ Windows needs `wintun.dll` beside `chimera.exe`; `Install-Chimera.cmd` fetches
 the official signed copy and checks its hash.
 
 If Chimera crashes or is killed during a full-tunnel session, the kill switch
-keeps blocking traffic, on Windows and Linux, so nothing leaks. Open Chimera
+keeps blocking traffic, on Windows, Mac and Linux, so nothing leaks. Open Chimera
 again and either press **ON** to reconnect or press **Restore internet** to
 return to normal, unprotected networking. From a terminal, `sudo ./chimera
-recover` (Linux) or `chimera.exe recover` as administrator (Windows) does the
+recover` (Linux), `sudo
+/Applications/Chimera.app/Contents/MacOS/Chimera recover` (Mac) or `chimera.exe recover` as administrator (Windows) does the
 same as Restore internet. Restarting the computer also removes the block.
 
 The 24-hour endurance test (**Diagnostics**) exports a ZIP with the raw

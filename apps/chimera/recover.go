@@ -25,7 +25,7 @@ func noChimeraTunnel() error {
 			}
 		}
 	}
-	return nil
+	return awgadapter.OtherSession()
 }
 
 // refreshBlockedLocked re-reads whether an earlier session's kill switch is
@@ -98,7 +98,7 @@ func runRecover(args []string, out io.Writer) error {
 	if len(args) != 0 {
 		return errors.New("usage: chimera recover")
 	}
-	if runtime.GOOS == "linux" && os.Geteuid() != 0 {
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		return errors.New("run as root: sudo ./chimera recover")
 	}
 	if runtime.GOOS == "windows" && !isElevated() {

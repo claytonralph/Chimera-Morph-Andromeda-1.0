@@ -150,7 +150,7 @@ func main() {
 		fmt.Printf("PrivateKey = %s\nPublicKey = %s\n", pair.PrivateKey, pair.PublicKey)
 		return
 	}
-	if runtime.GOOS == "windows" && !isElevated() {
+	if (runtime.GOOS == "windows" || runtime.GOOS == "darwin" && !*noBrowser && !*background) && !isElevated() {
 		if *elevated {
 			log.Fatal("elevation was requested but the process is not elevated")
 		}
@@ -159,15 +159,16 @@ func main() {
 		}
 		return
 	}
-	if runtime.GOOS == "linux" && os.Geteuid() != 0 {
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		log.Fatal("run Chimera as root for TUN and route configuration: sudo ./chimera")
 	}
+	prepareHost()
 	if address := (&appServer{}).findRunning(); address != "" && !*noBrowser {
 		if *background {
 			return
 		}
 		fmt.Println("Chimera is already running. Open this private local URL in your browser: " + address)
-		if runtime.GOOS == "windows" {
+		if opensPage {
 			_ = openBrowser(address)
 		}
 		return
@@ -236,7 +237,7 @@ func main() {
 		if *background {
 			return
 		}
-		if !*noBrowser && runtime.GOOS == "windows" {
+		if !*noBrowser && opensPage {
 			go func() {
 				if err := openBrowser(launchURL); err != nil {
 					logs.Add("WARN", "could not open browser automatically; use the local launcher")

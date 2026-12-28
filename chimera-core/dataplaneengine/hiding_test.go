@@ -263,3 +263,23 @@ func TestHidingDoesNotHoldUpACall(t *testing.T) {
 		}
 	})
 }
+
+// Packets still arrive and leave while the tunnel closes.
+func TestHidingClosesUnderTraffic(t *testing.T) {
+	for range 300 {
+		device, _, up, _ := hidingPair()
+		up.to = nil
+		device.Set(1, HideLight)
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() {
+				for range 200 {
+					device.Received(1, 1)
+					device.Take(1, []byte{1})
+				}
+			})
+		}
+		device.Close()
+		wg.Wait()
+	}
+}

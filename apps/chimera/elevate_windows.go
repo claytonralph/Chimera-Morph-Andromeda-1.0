@@ -15,6 +15,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const opensPage = true
+
+func prepareHost() {}
+
 func isElevated() bool {
 	return windows.GetCurrentProcessToken().IsElevated()
 }

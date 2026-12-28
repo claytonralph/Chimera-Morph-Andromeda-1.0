@@ -129,11 +129,7 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 		return err
 	}
 	if interfaceName == "" {
-		if runtime.GOOS == "windows" {
-			interfaceName = "Chimera"
-		} else {
-			interfaceName = "chimera0"
-		}
+		interfaceName = defaultTunnelName(runtime.GOOS)
 	}
 	if !validInterfaceName(interfaceName) {
 		m.lastErr = "invalid interface name"
@@ -549,11 +545,7 @@ func (m *Manager) Status() Status {
 	defer m.mu.Unlock()
 	s := Status{Active: m.dev != nil, ConnectionState: "disconnected", ReceiveRecoveryState: "inactive", Interface: m.iface, LastError: m.lastErr}
 	if s.Interface == "" {
-		if runtime.GOOS == "windows" {
-			s.Interface = "Chimera"
-		} else {
-			s.Interface = "chimera0"
-		}
+		s.Interface = defaultTunnelName(runtime.GOOS)
 	}
 	if m.dev != nil && !m.startedAt.IsZero() {
 		s.SessionStartedAt = m.startedAt.UTC().Format(time.RFC3339Nano)
@@ -778,6 +770,18 @@ func ReadSecureConfig(path string) ([]byte, error) {
 	return winsecret.ReadPrivateFile(path, int64(maxConfigBytes))
 }
 
+// defaultTunnelName is the tunnel's name when none was asked for. macOS only
+// takes "utun" and adds the next free number itself.
+func defaultTunnelName(goos string) string {
+	switch goos {
+	case "windows":
+		return "Chimera"
+	case "darwin":
+		return "utun"
+	}
+	return "chimera0"
+}
+
 func validInterfaceName(s string) bool { return profile.ValidInterfaceName(s) }
 
 // Every managed carrier, including TCP/TLS, is admitted by the application
@@ -900,7 +904,7 @@ func (m *Manager) composition() coreruntime.Composition {
 			TLS:         tls,
 			QUICReady:   ap != nil,
 			TLSReady:    ap != nil,
-			Netguard:    m.fullTunnel && runtime.GOOS == "linux",
+			Netguard:    m.fullTunnel && (runtime.GOOS == "linux" || runtime.GOOS == "darwin"),
 			Protection:  m.fullTunnel && runtime.GOOS == "windows",
 			Autopilot:   autopilotOn,
 			Disguise:    autopilotOn && m.autopilotDisguise,
