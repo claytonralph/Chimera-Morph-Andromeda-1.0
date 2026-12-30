@@ -45,7 +45,7 @@ The separate amneziawg-tools project is GPLv2. It is deliberately not included o
 
 - `github.com/quic-go/quic-go` v0.59.1, MIT: Copyright (c) 2016 the quic-go authors & Google, Inc.
 - `github.com/quic-go/qpack` v0.6.0, MIT: Copyright 2019 Marten Seemann.
-- Scope: imported only by `transport/quicbridge`. `tools/prepare_quic.py` copies the pinned, checksum-verified quic-go module out of the Go module cache at build time and adds two hooks (a client TLS hook, used to send Chrome's QUIC ClientHello, and a fixed first connection ID length) and one upstream bug fix (ClientHello splitting when there is an ECH offer but no SNI). The copy keeps quic-go's MIT licence; no quic-go source is in this repository. Full licence texts are in `THIRD-PARTY-LICENSES.txt`.
+- Scope: imported only by `transport/quicbridge`. `tools/prepare_quic.py` copies the pinned, checksum-verified quic-go module out of the Go module cache at build time and adds three hooks (a client TLS hook, used to send Chrome's QUIC ClientHello, a fixed first connection ID length, and one that sees each new socket, which Android needs) and one upstream bug fix (ClientHello splitting when there is an ECH offer but no SNI). The copy keeps quic-go's MIT licence; no quic-go source is in this repository. Full licence texts are in `THIRD-PARTY-LICENSES.txt`.
 
 ## uTLS and its compression libraries (browser-identical TLS handshake)
 
@@ -54,3 +54,7 @@ The separate amneziawg-tools project is GPLv2. It is deliberately not included o
 - `github.com/klauspost/compress` v1.20.2, BSD-3-Clause (Copyright (c) 2012 The Go Authors, Copyright (c) 2019 Klaus Post). Its LICENSE also covers `snappy/*` (BSD-3-Clause) and `gzhttp/*` (Apache-2.0); only `zstd` is linked.
 - Scope: imported only by `transport/tlsbridge` and `transport/quicbridge` (the device side of the website disguise on TLS and on QUIC), so a device's TLS and QUIC handshakes are Chrome's. Module sums are in `transport/tlsbridge/go.sum` and `transport/quicbridge/go.sum`. Full licence texts are in `THIRD-PARTY-LICENSES.txt`, which `tools/third-party-licenses.sh` regenerates from the modules linked into the binaries.
 
+## ZXing core (reads QR codes in the Android app)
+
+- `com.google.zxing:core` 3.5.3, Apache-2.0: Copyright the ZXing authors.
+- Scope: the Android app only. `tools/ci/package-android.sh` downloads the pinned library from Maven Central and checks its SHA-256. It is not in this repository.

@@ -19,6 +19,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/claytonralph/Chimera-Morph-Andromeda-1.0/sdk/door"
 )
 
 const (
@@ -93,7 +95,7 @@ func dialMode(ctx context.Context, address, serverName string, cert tls.Certific
 	c.RootCAs = roots.Clone()
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	raw, err := (&net.Dialer{Control: door.OutsideControl}).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, err
 	}
