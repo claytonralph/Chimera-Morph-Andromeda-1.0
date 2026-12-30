@@ -15,7 +15,9 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import pwd
 import re
+import shutil
 import signal
 import socket
 import struct
@@ -280,6 +282,18 @@ class Mac:
         check('ON after a rest', self.on()[0] == 200 and wait(self.at, 40))
 
     # ---- as a person at the Mac
+    def shot(self, name):
+        """The page in Safari, as the person at this Mac sees it."""
+        if not os.environ.get('SHOTS'):
+            return
+        uid = str(pwd.getpwnam(USER).pw_uid)
+        run('launchctl', 'asuser', uid, 'sudo', '-u', USER, 'osascript', '-', input=f'open location "{self.origin}/#{self.token}"\n', ok=False)
+        time.sleep(8)
+        p = run('launchctl', 'asuser', uid, 'sudo', '-u', USER, 'screencapture', '-x', f'/tmp/{name}.png', ok=False)
+        if Path(f'/tmp/{name}.png').exists():
+            shutil.copy(f'/tmp/{name}.png', os.environ['SHOTS'])
+        log(f'screenshot {name}: {p.returncode} {p.stderr.strip()}')
+
     def fetch(self, path='/', host=WEB, seconds=4, *more, user=USER):
         p = run('sudo', '-u', user, 'curl', '-s', '-m', str(seconds), '-w', ' %{speed_download} %{size_download}', *more, f'http://{f"[{host}]" if ":" in host else host}{path}', ok=False)
         return p.stdout.rsplit(' ', 2) if p.returncode == 0 else None
@@ -440,6 +454,7 @@ def scenario(mac):
     s = wait(lambda: (lambda x: x if (x.get('autopilot') or {}).get('healthy') else None)(mac.status()), 30) or mac.status()
     check('status: connected, kill switch, VPN DNS, IPv6', s.get('connected') and s.get('kill_switch') and s.get('vpn_dns_configured') and s.get('ipv6') == 'tunnel', {k: s.get(k) for k in ('connected', 'kill_switch', 'vpn_dns_configured', 'ipv6', 'interface', 'readiness')})
     check('names are asked through the VPN only', *(lambda r: (r[0] and r[1] and set(r[1]) == {SERVER}, r))(mac.names()))
+    mac.shot('2-vpn-on')
     mac.blob('direct UDP')
     mac.blob('IPv6', WEB6)
     direct = mac.fetch('/', WEB, 3, '--interface', 'feth0')
@@ -506,6 +521,7 @@ def scenario(mac):
     mac.leaked('moving between transports', since)
     (mac.evidence / 'app-log-1.txt').write_text(mac.logs())
     mac.off()
+    mac.shot('3-vpn-off')
     check('OFF: the DNS settings are as before', scutil('show State:/Network/Global/DNS') == dns_before and mac.names()[1] == [HOME], mac.names())
     mac.rest()
 
