@@ -1,0 +1,65 @@
+name: Look at the page on a Mac
+on:
+  push:
+    branches: ['try/mac-page']
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    steps:
+      - run: |
+          set -x
+          mkdir -p shots
+          cat > read.swift <<'S'
+          import Foundation
+          import Vision
+          import AppKit
+          let img = NSImage(contentsOfFile: CommandLine.arguments[1])!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+          let r = VNRecognizeTextRequest()
+          try! VNImageRequestHandler(cgImage: img).perform([r])
+          print((r.results ?? []).map { $0.topCandidates(1).first?.string ?? "" }.joined(separator: " | "))
+          S
+          swiftc -o /tmp/readshot read.swift
+          curl -fsSLO https://github.com/claytonralph/Chimera-Morph-Andromeda-1.0/releases/download/v1.1.0/chimera-1.1.0-macos-universal.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/dmg ./*.dmg >/dev/null; cp -R /tmp/dmg/Chimera.app /Applications/
+          mkdir -p site; python3 - <<'P'
+          open('site/a.html','w').write('<!doctype html><body style="background:#0a101a;color:white"><h1>PLAINTEST hello</h1>'+'<p>some words here</p>'*20)
+          P
+          (cd site; python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          sudo /Applications/Chimera.app/Contents/MacOS/Chimera --no-browser > app.log 2>&1 &
+          sleep 5; cat app.log
+          url="$(grep -oE 'http://127[^ ]+' app.log | head -1)"
+          curl -sS -i -m 5 "${url%%#*}" | head -20 | cut -c1-200
+          shot() { screencapture -x "shots/$1.png"; echo "=== $1"; /tmp/readshot "shots/$1.png"; }
+          open -a Safari http://127.0.0.1:8123/a.html; sleep 20; shot 1-safari-plain
+          open -a Safari "$url"; sleep 10; shot 2-safari-chimera-10s; sleep 25; shot 3-safari-chimera-35s
+          osascript -e 'tell application "Safari" to activate' ; sleep 2; shot 4-active
+          open -a Safari http://127.0.0.1:8123/a.html; sleep 5; shot 5-safari-plain-again
+          open -a "Google Chrome" --args --no-first-run --no-default-browser-check "$url"; sleep 20; shot 6-chrome-chimera
+          sudo safaridriver --enable
+          safaridriver -p 9555 & sleep 3
+          python3 - "$url" <<'P'
+          import json,sys,time,base64,urllib.request
+          def c(m,p,b=None):
+              r=urllib.request.Request('http://127.0.0.1:9555'+p,method=m,data=None if b is None else json.dumps(b).encode(),headers={'Content-Type':'application/json'})
+              return json.load(urllib.request.urlopen(r,timeout=60))['value']
+          s='/session/'+c('POST','/session',{'capabilities':{'alwaysMatch':{'browserName':'safari'}}})['sessionId']
+          c('POST',s+'/url',{'url':sys.argv[1]}); time.sleep(6)
+          js=lambda x:c('POST',s+'/execute/sync',{'script':x,'args':[]})
+          print('ready',js('return document.readyState'),'h',js('return document.documentElement.scrollHeight'),'w',js('return innerWidth+"x"+innerHeight'),'version',js('return navigator.userAgent'))
+          print('text',js('return document.body.innerText').replace('\n',' | ')[:600])
+          print('visible',js('const b=document.getElementById("power").getBoundingClientRect();return JSON.stringify(b)+getComputedStyle(document.body).backgroundImage'))
+          open('shots/7-driver.png','wb').write(base64.b64decode(c('GET',s+'/screenshot')))
+          P
+          echo "=== 7"; /tmp/readshot shots/7-driver.png
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: page-${{ matrix.os }}
+          path: shots
