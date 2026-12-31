@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 	"unsafe"
 
 	"chimera.dev/pq"
@@ -82,7 +83,13 @@ func writePQStore(path string, raw []byte) error {
 	}
 	_, werr := tmp.Write(sealed)
 	cerr := tmp.Close()
-	if err := errors.Join(werr, cerr, os.Rename(tmp.Name(), path)); err != nil {
+	merr := os.Rename(tmp.Name(), path)
+	// Windows refuses while another program, such as a virus scanner, reads it.
+	for try := 0; try < 40 && (errors.Is(merr, windows.ERROR_ACCESS_DENIED) || errors.Is(merr, windows.ERROR_SHARING_VIOLATION)); try++ {
+		time.Sleep(25 * time.Millisecond)
+		merr = os.Rename(tmp.Name(), path)
+	}
+	if err := errors.Join(werr, cerr, merr); err != nil {
 		_ = os.Remove(tmp.Name())
 		return err
 	}

@@ -479,7 +479,7 @@ func atomicReportWrite(path string, data []byte) error {
 	if err = errors.Join(err, closeErr); err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	return moveIntoPlace(name, path)
 }
 
 // Direct, source-bound TCP nonce exchange with our dedicated tunnel-only peer.

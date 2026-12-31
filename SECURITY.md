@@ -1,6 +1,6 @@
 # Security policy
 
-Independent security review of Chimera is welcome. Version 1.1.0 passed its automated qualification on Linux, Windows and macOS; that is not an independent security certification, and there has been none. See the [release qualification](docs/RELEASE-QUALIFICATION.md) and [local evidence](docs/R24-LOCAL-QUALIFICATION.md).
+Independent security review of Chimera is welcome. Version 1.2.0 passed its automated qualification on Linux, Windows and macOS; that is not an independent security certification, and there has been none. See the [release qualification](docs/RELEASE-QUALIFICATION.md) and [local evidence](docs/R24-LOCAL-QUALIFICATION.md).
 
 ## Responsible disclosure
 

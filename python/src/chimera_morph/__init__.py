@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlsplit
 
 __all__ = ["Chimera", "ChimeraError"]
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 _URL = re.compile(r"(http://[\w.\[\]:]+)/?#(\S+)")
 

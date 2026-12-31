@@ -35,7 +35,7 @@ func unmetProtectionRequest(req connectionRequest) string {
 		return "invalid profile: " + err.Error()
 	}
 	intent := ordinarypolicy.ProtectionIntent{
-		NetworkProtectionAvailable: runtime.GOOS == "linux" || runtime.GOOS == "darwin",
+		NetworkProtectionAvailable: runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "android",
 		FullTunnel:                 cfg.RequestsFullTunnel() && cfg.Interface.Carrier.Role != "server",
 		DNSRequested:               len(cfg.Interface.DNS) != 0,
 		PQRequested:                cfg.Interface.ChimeraPQ,

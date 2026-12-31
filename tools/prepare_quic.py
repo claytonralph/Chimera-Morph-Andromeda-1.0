@@ -189,7 +189,19 @@ def patch_tree(dest):
              dest / "chimera_client_tls.go"]
     for path, text in zip(added, (HANDSHAKE_HOOK, PROTOCOL_HOOK, ROOT_HOOK)):
         add(path, text)
-    subprocess.check_call(["gofmt", "-w", str(crypto_setup), str(crypto_stream), str(connection_id), *map(str, added)])
+    # Android leads every socket into the VPN unless the app asks for it to stay
+    # outside. DialAddr opens its own socket, so it has to offer it first.
+    client = dest / "client.go"
+    patch(client, lambda s: replace_once(s,
+        "func DialAddr(ctx context.Context, addr string, tlsConf *tls.Config, conf *Config) (*Conn, error) {\n"
+        "\tudpConn, err := net.ListenUDP(\"udp\", &net.UDPAddr{IP: net.IPv4zero, Port: 0})\n",
+        "func DialAddr(ctx context.Context, addr string, tlsConf *tls.Config, conf *Config) (*Conn, error) {\n"
+        "\tudpConn, err := net.ListenUDP(\"udp\", &net.UDPAddr{IP: net.IPv4zero, Port: 0})\n"
+        "\tif err == nil && ChimeraNewSocket != nil {\n"
+        "\t\tif err = ChimeraNewSocket(udpConn); err != nil {\n\t\t\t_ = udpConn.Close()\n\t\t}\n\t}\n")
+        + "\n// ChimeraNewSocket sees every socket that DialAddr opens, before it is used.\n"
+        "// Set it before the first dial.\nvar ChimeraNewSocket func(*net.UDPConn) error\n")
+    subprocess.check_call(["gofmt", "-w", str(client), str(crypto_setup), str(crypto_stream), str(connection_id), *map(str, added)])
 
 
 def main():

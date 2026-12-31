@@ -25,6 +25,7 @@ ISP, WEB = 'isp', 'net'
 SERVERS = {'srv': (e.SERVER, e6.SERVER6, '198.51.100.1', '2a00:1:10::1'), 'srv2': (BACKUP, '2a00:1:11::10', '198.51.101.1', '2a00:1:11::1')}
 RUNNING = {}
 OUT = Path('/lab')
+CARD = 'eth0'  # the card that leads to the device under test
 
 
 def ns(name, *cmd):
@@ -48,10 +49,16 @@ def link(name, addr, addr6, gw, gw6):
 
 
 def network():
-    Path('/etc/resolv.conf').write_text(f'nameserver {e.WEB}\n')
+    if CARD == 'eth0':  # a machine of its own; elsewhere the namespaces get theirs
+        Path('/etc/resolv.conf').write_text(f'nameserver {e.WEB}\n')
+    else:
+        for name in SERVERS:
+            d = Path('/etc/netns') / name
+            d.mkdir(parents=True, exist_ok=True)
+            (d / 'resolv.conf').write_text(f'nameserver {e.WEB}\n')
     e.run('ip', 'link', 'set', 'lo', 'up')
     e.run('ip', 'netns', 'add', ISP)
-    e.run('ip', 'link', 'set', 'eth0', 'netns', ISP, 'name', 'client')
+    e.run('ip', 'link', 'set', CARD, 'netns', ISP, 'name', 'client')
     for a in ('192.168.50.1/24', '192.168.60.1/24'):
         e.run('ip', '-n', ISP, 'addr', 'add', a, 'dev', 'client')
     e.run('ip', '-n', ISP, 'addr', 'add', '2a00:1:50::1/64', 'dev', 'client', 'nodad')
@@ -85,7 +92,7 @@ def install(name, package):
 def start(name):
     root = OUT / name
     # Its own mounts: both servers keep state under /run.
-    script = f'mount --make-rprivate /; mount -t tmpfs tmpfs /run; exec {root}/usr/local/sbin/chimera-server --config {root}/etc/chimera/server.conf --interface chimera0 --gateway eth0'
+    script = f'mount --make-rprivate /; mount -t tmpfs tmpfs /run; mkdir -p /run/systemd/resolve; cp /etc/netns/{name}/resolv.conf /run/systemd/resolve/stub-resolv.conf 2>/dev/null; exec {root}/usr/local/sbin/chimera-server --config {root}/etc/chimera/server.conf --interface chimera0 --gateway eth0'
     # This machine is emulated and slow; the server gives up if its own checks
     # take too long, and systemd would start it again.
     for _ in range(4):

@@ -319,7 +319,18 @@ bind_windows = dest / "conn" / "bind_windows.go"
 patch(bind_windows, lambda s: replace_once(s,
     "if windows.Errno(results[0].Status) == windows.WSAEMSGSIZE {",
     "if status := windows.Errno(results[0].Status); status == windows.WSAEMSGSIZE || status == windows.WSAECONNRESET {"))
-subprocess.check_call(["gofmt", "-w", str(device), str(send), str(receive), str(peer), str(timers), str(bind_std), str(bind_windows)])
+# Android leads every socket into the VPN unless the app asks for it to stay
+# outside; the app does that for each socket the bind opens.
+controlfns = dest / "conn" / "controlfns.go"
+patch(controlfns, lambda s: replace_once(s, "var controlFns = []controlFn{}\n", """var controlFns = []controlFn{}
+
+// ChimeraSocketControl adds a function that runs on every socket the bind
+// opens, before it is bound. Call it before the first bind.
+func ChimeraSocketControl(fn func(network, address string, c syscall.RawConn) error) {
+	controlFns = append(controlFns, fn)
+}
+"""))
+subprocess.check_call(["gofmt", "-w", str(controlfns), str(device), str(send), str(receive), str(peer), str(timers), str(bind_std), str(bind_windows)])
 subprocess.check_call(["go", "work", "edit", "-replace=" + MODULE + "@" + VERSION + "=" + dest.as_posix()], cwd=ROOT)
 manifest_path = os.environ.get("CHIMERA_BACKEND_MANIFEST")
 if manifest_path:

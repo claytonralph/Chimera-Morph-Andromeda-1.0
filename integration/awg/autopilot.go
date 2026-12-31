@@ -24,6 +24,7 @@ import (
 	"chimera.dev/controller/autopilot"
 	"chimera.dev/controller/intelligence"
 	"chimera.dev/coreruntime"
+	"chimera.dev/door"
 	morph "chimera.dev/morphengine/morph"
 	awgconn "github.com/amnezia-vpn/amneziawg-go/v3/conn"
 	awgdevice "github.com/amnezia-vpn/amneziawg-go/v3/device"
@@ -916,7 +917,7 @@ func (r *autopilotRun) probeServer(remote string) string {
 func probeServerTCP(ctx context.Context, addr string) string {
 	dctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	var dialer net.Dialer
+	dialer := net.Dialer{Control: door.OutsideControl}
 	conn, err := dialer.DialContext(dctx, "tcp", addr)
 	if err == nil {
 		_ = conn.Close()

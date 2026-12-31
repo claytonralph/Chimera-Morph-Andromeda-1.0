@@ -9,7 +9,7 @@ repository [README](../../README.md).
 The app serves a private control page on the loopback address, protected by a
 random token in the page address. On Windows it asks for administrator rights
 (the tunnel adapter, routes and kill switch need them) and opens the page in
-the browser. On a Mac it asks for the password and opens the page as well. On Linux run it with `sudo` and open the address it prints.
+the browser. On Android it is an app like any other. On a Mac it asks for the password and opens the page as well. On Linux run it with `sudo` and open the address it prints.
 
 Under **Servers**, either import a device profile, or choose **Set up a new
 server** and enter the address and password of a fresh Linux server: the app

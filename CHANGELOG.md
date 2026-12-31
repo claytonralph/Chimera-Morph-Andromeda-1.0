@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0
+
+Chimera for Android.
+
+- New: **the Android app**, for Android 8 and later. It shows the same page as on a computer. Everything the phone does goes through the VPN: VPN DNS, Autopilot with all its transports, IPv6, post-quantum key renewal, hiding of traffic patterns and backup servers.
+- Add a server on the phone by scanning a QR code, by opening a profile file, or under **Set up a new server**, which adds the phone to your server by itself.
+- New on computers: **Show as QR code** under Servers shows a saved profile to a phone. Each device needs a profile of its own.
+- While the VPN is on, nothing goes past it, also when the connection to the server is lost. If Android closes the app, it comes back by itself within seconds; until then the phone uses its normal internet, unless you switch on Android's own **Always-on VPN** and **Block connections without VPN**; the app has a button that leads there, and Android then starts the VPN by itself.
+- Clearer words on the page while connected: "Connected" instead of "Authenticated tunnel", no more "IPv6 blocked" when IPv6 goes through the VPN, and no "Press ON" while it is on.
+- Server setup: fix the end of the setup and of `show-client` on servers where `qrencode` is installed. A profile is too big for one QR code, and the script stopped there with an error.
+- Fix: with **Connect at start**, OFF now also ends the attempts to connect that are still going on. Before, the VPN could come on again a few seconds later.
+- Fix on Windows: saving a server or a setting no longer fails while another program, such as a virus scanner, reads the file.
+- Servers need no update.
+
 ## 1.1.0
 
 Chimera for Mac.

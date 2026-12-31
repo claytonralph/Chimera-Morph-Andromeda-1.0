@@ -34,7 +34,7 @@
 #      plus the Chimera Autopilot transports: QUIC on UDP 8443, HTTP/3 on
 #      UDP 443 and padded TLS on TCP 443,
 #   4. installs and starts the systemd service,
-#   5. prints the client profile (and a QR code when qrencode is installed)
+#   5. prints the client profile
 #      with the spare ports, and the server's IPv6 address when it has one,
 #      in EndpointPool, and the Autopilot transports with their certificates:
 #      the app picks whatever gets through on each network, nothing to set up.
@@ -599,10 +599,8 @@ print_client() {
   printf '\n----- Chimera profile: %s -----\n' "$1"
   grep -v '^#' "$file" | sed '/^$/N;/^\n$/D'
   printf -- '----- end of profile -----\n'
-  if command -v qrencode >/dev/null; then
-    say "Scan with a phone, or copy the text above:"
-    grep -v '^#' "$file" | qrencode -t ansiutf8
-  fi
+  say "For an Android phone: copy the file to it, or import the profile on a"
+  say "computer and choose Servers > Show as QR code there."
   say "Saved at $file (private, root only)."
 }
 

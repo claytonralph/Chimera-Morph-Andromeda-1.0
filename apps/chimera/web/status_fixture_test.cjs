@@ -131,10 +131,10 @@ test('malformed connection status never grants readiness',async()=>{
 test('lost status clears last known full-tunnel protection',async()=>{
     const f=fixture(); const initial=f.run('refresh()');
     await finish(f,f.next('/api/status'),{...status('authenticated',true),full_tunnel:true,kill_switch:true,vpn_dns_configured:true,readiness:{lifecycle:'available',netguard:'kill_switch_active'}});await initial;
-    assert.match(f.get('modenote').textContent,/kill switch installed/);
+    assert.match(f.get('modenote').textContent,/Kill switch: on/);
     const lost=f.run('refresh()');f.next('/api/status').reject(Error('fixture'));await lost;
     assert.match(f.get('modenote').textContent,/status unavailable/);
-    assert.doesNotMatch(f.get('modenote').textContent,/kill switch installed/);
+    assert.doesNotMatch(f.get('modenote').textContent,/Kill switch: on/);
 });
 test('stale and contradictory carrier and protection claims are not displayed as current',async()=>{
     const f=fixture();
@@ -143,7 +143,7 @@ test('stale and contradictory carrier and protection claims are not displayed as
         {...status('authenticated',true),full_tunnel:true,kill_switch:true,carrier:{mode:'quic',running:true,authenticated_carrier_evidence:false}}
     ]){
         const task=f.run('refresh()');await finish(f,f.next('/api/status'),sample);await task;
-        assert.doesNotMatch(f.get('modenote').textContent,/kill switch installed/);
+        assert.doesNotMatch(f.get('modenote').textContent,/Kill switch: on/);
         assert.notEqual(f.get('carrierevidence').textContent,'Authenticated carrier activity');
     }
 });
@@ -165,11 +165,11 @@ test('power switch tracks readiness and disconnect availability',async()=>{
 test('stalled status poll expires, clears protection and allows recovery',async()=>{
     const f=fixture();const initial=f.run('refresh()');
     await finish(f,f.next('/api/status'),{...status('authenticated',true),full_tunnel:true,kill_switch:true,readiness:{lifecycle:'available',netguard:'kill_switch_active'}});await initial;
-    assert.match(f.get('modenote').textContent,/kill switch installed/);
+    assert.match(f.get('modenote').textContent,/Kill switch: on/);
     const stalled=f.run('refresh()');const req=f.next('/api/status');
     const deadline=f.deadlines.at(-1);assert.equal(deadline.ms,5000);assert.equal(req.options.signal,deadline.controller.signal);deadline.controller.abort();await stalled;
     assert.equal(f.get('state').textContent,'Connection status unknown');
-    assert.doesNotMatch(f.get('modenote').textContent,/kill switch installed/);
+    assert.doesNotMatch(f.get('modenote').textContent,/Kill switch: on/);
     assert.equal(f.get('power').disabled,true);
     const recovered=f.run('refresh()');await finish(f,f.next('/api/status'),status());await recovered;
     assert.equal(f.get('power').disabled,false);
@@ -188,7 +188,7 @@ test('contradictory failure state never displays a connected or protected tunnel
         const f=fixture();const task=f.run('refresh()');
         f.respond(f.next('/api/status'),{...status(state,true),full_tunnel:true,kill_switch:true,readiness:{lifecycle:'available',netguard:'kill_switch_active'}});await task;
         assert.equal(f.get('state').textContent,'Connection status unknown');
-        assert.doesNotMatch(f.get('modenote').textContent,/kill switch installed/);
+        assert.doesNotMatch(f.get('modenote').textContent,/Kill switch: on/);
         assert.equal(f.get('power').disabled,true);
     }
 });
@@ -569,7 +569,7 @@ test('a tunnel without internet is said in plain words',async()=>{
     let [state,note,hidden]=await show({internet:'blocked'});
     assert.equal(state,'Connected, but no internet');assert.match(note,/does not pass your traffic on.*chimera-setup\.sh check/);assert.equal(hidden,false);
     [state,note]=await show({internet:'no_dns'});assert.equal(state,'Connected, but no internet');assert.match(note,/website names/);
-    [state,note,hidden]=await show({internet:'ok'});assert.equal(state,'Authenticated tunnel');assert.equal(note,'');assert.equal(hidden,true);
+    [state,note,hidden]=await show({internet:'ok'});assert.equal(state,'Connected');assert.equal(note,'');assert.equal(hidden,true);
     [state,note]=await show({connected:false,connection_state:'no_handshake'});assert.match(note,/server does not answer/);
 });
 
@@ -620,4 +620,17 @@ test('importing a file adds it under its own free name',async()=>{
     const add=async()=>{f.get('import').files=[{name:'laptop.conf',size:12,text:async()=>'[Interface]\n'}];await f.get('import').onchange();};
     await add();await add();
     assert.deepEqual([...f.run('[...sessionProfiles.values()].map(p=>p.name)')],['laptop','laptop 2']);
+});
+
+test('the page needs nothing that the browser part of an older phone lacks',()=>{
+    // Android 11 comes with Chrome 83; without updates it stays there.
+    assert.doesNotMatch(source,/\.replaceAll\(|\?\?=|\|\|=|&&=|\.at\(|Promise\.any|structuredClone|Object\.hasOwn|\.findLast|\.toSorted|randomUUID/);
+});
+
+test('a page that opens while connected does not ask for ON',async()=>{
+    const f=fixture();f.run("say(readyToConnect)");
+    let r=f.run('refresh()');await finish(f,f.next('/api/status'),status());await r;
+    assert.equal(f.get('message').textContent,'Ready. Press ON to connect.');
+    r=f.run('refresh()');await finish(f,f.next('/api/status'),status('authenticated',true));await r;
+    assert.equal(f.get('message').textContent,'');
 });

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"chimera.dev/door"
 )
 
 // IPv6 goes through the tunnel when the profile has an IPv6 tunnel address and
@@ -65,7 +67,7 @@ func newPathReach(cfg Config) *pathReach {
 
 // sourceFor is the local address the system would use towards a destination.
 func sourceFor(to netip.AddrPort) (netip.Addr, error) {
-	c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(to))
+	c, err := (&net.Dialer{Control: door.OutsideControl}).Dial("udp", to.String())
 	if err != nil {
 		return netip.Addr{}, err
 	}

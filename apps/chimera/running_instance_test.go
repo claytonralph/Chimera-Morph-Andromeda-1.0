@@ -79,3 +79,25 @@ func TestConnectAtStart(t *testing.T) {
 		t.Fatal("did not try again", calls)
 	}
 }
+
+func TestOffEndsConnectAtStart(t *testing.T) {
+	a, _ := storeApp(t) // the next try would come after 5 seconds
+	calls := []string{}
+	a.logs = NewLogStore(50)
+	a.manager = fixtureManager{calls: &calls, connectErr: errors.New("no network yet")}
+	if err := a.saveSettings(appSettings{Hiding: "off", AutoConnect: true}); err != nil {
+		t.Fatal(err)
+	}
+	if w := storeRequest(a, http.MethodPut, `{"version":1,"profiles":[{"name":"Home","config":"x"}],"selected":0}`, true); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	ended := make(chan struct{})
+	go func() { a.connectAtStart(context.Background()); close(ended) }()
+	time.Sleep(200 * time.Millisecond)
+	a.stopConnection()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("OFF did not end it")
+	}
+}

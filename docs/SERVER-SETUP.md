@@ -66,7 +66,7 @@ The script:
 7. turns on AmneziaWG obfuscation with values random to this server (see
    "AmneziaWG obfuscation" below),
 8. installs and starts the `chimera-server` systemd service,
-9. prints the device profile, and a QR code too if `qrencode` is installed.
+9. prints the device profile. For a phone, see the [Android guide](ANDROID.md).
 
 At the end you see something like:
 

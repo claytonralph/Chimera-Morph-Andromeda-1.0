@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Android app: the package, and the whole VPN on emulated phones, against
+# servers and a website in network namespaces on the same machine.
+name: Android
+
+on:
+  push:
+    branches: ['qualification/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+  GOPROXY: https://proxy.golang.org
+  GOSUMDB: sum.golang.org
+
+jobs:
+  app:
+    name: Android app (package)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          check-latest: false
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - name: Prepare the verified AmneziaWG and quic-go modules
+        run: |
+          go mod download all
+          python3 -B tools/prepare_awg.py
+          python3 -B tools/prepare_quic.py
+      - name: Package
+        run: tools/ci/package-android.sh dist
+      - name: Server for the test
+        run: |
+          tools/ci/package-server.sh dist amd64
+          CGO_ENABLED=0 GOWORK=off go build -o dist/phone_fetch tools/ci/phone_fetch.go
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-app
+          path: |
+            dist/*.apk
+            dist/*.apk.sha256
+            dist/chimera-server-*-linux-amd64
+            dist/phone_fetch
+          retention-days: 7
+
+  phone:
+    name: Android VPN (API ${{ matrix.api }}, ${{ matrix.part }})
+    needs: app
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ANDROID_AVD_HOME: /home/runner/avd
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 30]
+        part: [use, always-on, scan]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-app
+          path: got
+      - name: Get the emulated phone
+        run: |
+          image="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$manager/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$manager/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$manager/avdmanager" create avd --force --name phone --package "$image" --device pixel_5
+          sudo chmod 666 /dev/kvm
+          sudo apt-get install -qy --no-install-recommends nftables tcpdump > /dev/null
+          chmod +x got/chimera-server-*/chimera-server got/phone_fetch
+          (cd got && sha256sum -c ./*.apk.sha256)
+      - name: A camera for the phone
+        if: matrix.part == 'scan'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qy ffmpeg v4l2loopback-dkms "linux-headers-$(uname -r)" > apt.log 2>&1 || { tail -40 apt.log; exit 1; }
+          sudo modprobe v4l2loopback devices=1 video_nr=0 exclusive_caps=0 card_label=Lab
+          sudo chmod 666 /dev/video0
+      - name: Whole VPN on the phone
+        run: sudo --preserve-env=ANDROID_HOME,ANDROID_AVD_HOME,HOME python3 -B tools/ci/e2e_android.py "$(ls -d got/chimera-server-*)" "$(ls got/*.apk)" "$PWD/got/phone_fetch" evidence ${{ matrix.part }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: android-evidence-${{ matrix.api }}-${{ matrix.part }}
+          path: evidence
+          retention-days: 14

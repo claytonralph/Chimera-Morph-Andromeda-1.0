@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Original Chimera integration glue. No upstream implementation copied.
+//go:build !android
+
 package awgadapter
 
 import (

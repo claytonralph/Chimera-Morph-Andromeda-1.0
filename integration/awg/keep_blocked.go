@@ -9,7 +9,16 @@ package awgadapter
 //
 // The caller has to end this: with a session that stands and KeepBlocked
 // switched off again, or with RecoverHost.
-func (m *Manager) KeepBlocked(on bool) { m.keepBlocked.Store(on) }
+func (m *Manager) KeepBlocked(on bool) {
+	m.keepBlocked.Store(on)
+	if on && holdTunnel != nil {
+		holdTunnel()
+	}
+}
+
+// holdTunnel keeps the present tunnel in place where the tunnel itself is the
+// kill switch.
+var holdTunnel func()
 
 func (a *ApplicationManager) KeepBlocked(on bool) { a.manager.KeepBlocked(on) }
 

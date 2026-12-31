@@ -135,6 +135,7 @@ func TestNativeWriteUnitsAndPartialFailures(t *testing.T) {
 		{"linux", 1400, 8, nil, 8, 0, false},
 		{"linux", 84, 8, failure, 0, 8, true},
 		{"linux", 0, 1, nil, 0, 1, true},
+		{"android", 1400, 8, nil, 8, 0, false},
 		{"windows", 2, 2, nil, 2, 0, false},
 		{"windows", 1, 2, failure, 1, 0, true},
 		{"windows", 1, 2, nil, 1, 0, true},

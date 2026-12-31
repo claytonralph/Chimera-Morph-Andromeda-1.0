@@ -296,7 +296,7 @@ func dialDoor(ctx context.Context, address, serverName string, device tls.Certif
 	c := &utls.Config{ServerName: serverName, RootCAs: site.Clone(), MinVersion: utls.VersionTLS12, NextProtos: websiteALPN}
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	raw, err := (&net.Dialer{Control: door.OutsideControl}).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, err
 	}

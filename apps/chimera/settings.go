@@ -80,7 +80,7 @@ func (a *appServer) saveSettings(s appSettings) error {
 	if err = errors.Join(err, tmp.Close()); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	return moveIntoPlace(tmp.Name(), path)
 }
 
 // settingsView is what the page sees: the stored choices, and whether Chimera

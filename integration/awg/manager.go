@@ -173,7 +173,7 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 		return errors.New("tunnel interface already exists; refusing to modify an existing adapter")
 	}
 	warmNativeShell() // it takes a moment, and so does the adapter
-	baseTun, err := awgtun.CreateTUN(interfaceName, cfg.Interface.MTU)
+	baseTun, err := m.createTunnel(interfaceName, cfg)
 	if err != nil {
 		m.lastErr = err.Error()
 		var cleanupErr error
@@ -778,6 +778,8 @@ func defaultTunnelName(goos string) string {
 		return "Chimera"
 	case "darwin":
 		return "utun"
+	case "android":
+		return "tun"
 	}
 	return "chimera0"
 }
@@ -904,7 +906,7 @@ func (m *Manager) composition() coreruntime.Composition {
 			TLS:         tls,
 			QUICReady:   ap != nil,
 			TLSReady:    ap != nil,
-			Netguard:    m.fullTunnel && (runtime.GOOS == "linux" || runtime.GOOS == "darwin"),
+			Netguard:    m.fullTunnel && (runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "android"),
 			Protection:  m.fullTunnel && runtime.GOOS == "windows",
 			Autopilot:   autopilotOn,
 			Disguise:    autopilotOn && m.autopilotDisguise,

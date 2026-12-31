@@ -1,9 +1,12 @@
 path,header_before,licence_now,sha256
+apps/chimera/android_app.go,new (1.2.0),Apache-2.0,b3a9e83c7d572696abdba0790b8f34e083908a3c827d335f07cf9de9da7b9ba1
+apps/chimera/android_jni.go,new (1.2.0),Apache-2.0,8cb2c2c7ffc34865ab511309dc376ff2ecfb5f6b5687527d5acec9924c042e9d
 apps/chimera/application_admission_test.go,none,Apache-2.0,77c99a0ae73da48f6b82886a411ceb4d5c176fc29bb9ec85fbf15235046169ef
 apps/chimera/application_status.go,none,Apache-2.0,af75946de5738b44030aa81f157de759ad6edac2728adc442f1fcda62585760a
 apps/chimera/application_status_test.go,none,Apache-2.0,df1d9d2437c6ba04944f02840e28b70eb786dbafefd437295c42929bd447694a
+apps/chimera/autostart_android.go,new (1.2.0),Apache-2.0,7ee68034d5d800e5a0b58cb1c175bcb1bebfcaf70fe8c530f0d3c602f601eeeb
 apps/chimera/autostart_darwin.go,new (1.1.0),Apache-2.0,ad0cfde7e1851e3a490f1cf2659dc61739c473e48d5bb50b2298702312802b25
-apps/chimera/autostart_other.go,new (1.0.7),Apache-2.0,35661b8bb8f3ac131de9475309dc844c3820927ede01ef5abac68384aa18e350
+apps/chimera/autostart_other.go,new (1.0.7),Apache-2.0,5d741783dbdf33f4855e9bb0d57c1db300f60b54734969a61463e42fe471572e
 apps/chimera/autostart_other_test.go,new (1.0.7),Apache-2.0,c711206b490a1148de8b8dbb590bc3b3e67430eef1b5170a4fb45a2126ef64c8
 apps/chimera/autostart_owner_unix.go,new (1.0.7),Apache-2.0,918f018b6aaa6b717f38e68c396546d5f2d9605a24b1bd5aaf149f15aa4faa93
 apps/chimera/autostart_windows.go,new (1.0.7),Apache-2.0,cece5fae8ce05bb3e9affa5fd3e4de64770729cc279080851982a9d0ae28a95b
@@ -37,7 +40,7 @@ apps/chimera/cmd/chimera-server/service_ready_linux.go,Apache-2.0,Apache-2.0,b35
 apps/chimera/cmd/chimera-server/service_ready_linux_test.go,none,Apache-2.0,d2f1cc6166fed6cadab3d3ca3303db05dfbf78add63b3bd521fd4d3f8066ba7a
 apps/chimera/cmd/chimera-server/session_linux.go,new (round 21),Apache-2.0,6c371ac3d786f31d6ba4e8b7453b51a6f21ee20c99b9fb0c5e73633f70e7cdf0
 apps/chimera/cmd/chimera-server/session_linux_test.go,new (round 21),Apache-2.0,418a6cbd31371ff981384c4f3e0d3dc6c9a146aa16e7d5ccb93ffda58932c9f2
-apps/chimera/cmd/chimera-server/version.go,new (round 22),Apache-2.0,686b23c1d9695a1916846f2499c63c09c05c42205d7d7619e81fb52356d68b38
+apps/chimera/cmd/chimera-server/version.go,new (round 22),Apache-2.0,a9e3ca0de2497f6fded351f15eb6fdfb070a233d25b048be008f7e9712be51a3
 apps/chimera/cmd/chimera-server/version_test.go,new (round 22),Apache-2.0,434b1edb28e534ba8aa589dcffa07ba74ab0ad2050c88c7b4ba88de6ed93617b
 apps/chimera/connection_input_test.go,none,Apache-2.0,3fb01aad72695a3cbffd0c58f85f528b85e52b88140397f69d327c712d0d5db3
 apps/chimera/connection_mode_test.go,none,Apache-2.0,02f89936fe1a14bfafe9ecf36fd8125f08433ccd38abf7f7fc13a48dcb7287cb
@@ -56,7 +59,7 @@ apps/chimera/elevate_darwin.go,new (1.1.0),Apache-2.0,c8ee0c0121710cb61edf2dc3a0
 apps/chimera/elevate_other.go,none,Apache-2.0,4da6c5b1afae14db71bdbb6c1a605b08084033a3ce61897fe40516d85e6b76a3
 apps/chimera/elevate_windows.go,none,Apache-2.0,bd2f92ce2e9826e7c047986bab33f2686d9e55840104bedb36b1527520bcbcc5
 apps/chimera/elevate_windows_test.go,none,Apache-2.0,989bf6b99ecc5c142476c959953434ee2962caa4e39bebadc011e9b2cfc360cb
-apps/chimera/endurance.go,none,Apache-2.0,b0d3acb5502657b4145827ab73bc61d40d178ba5d11beb4a88c9b55c89e1c41a
+apps/chimera/endurance.go,none,Apache-2.0,ad890014e78012a226f3d2e7ffe4d177854db27dc57e7ede7b630e62c8c414b7
 apps/chimera/endurance_analysis_test.go,Apache-2.0,Apache-2.0,8fce7759c98fcee9c838006ae83fdd1fc6c21a32c87d22b207bc8ad6aec59743
 apps/chimera/endurance_checkpoint_test.go,none,Apache-2.0,eb8c9a2c8d5f5e7bde9f6d3385c21c3aadfbb9385e55f2b2fd0daa7ac4bc058d
 apps/chimera/endurance_network.go,none,Apache-2.0,a0b69c3b1cc8ad752fac6fc635bc457e80e000ff5585e0bbcdbb4f769bc84d43
@@ -74,6 +77,8 @@ apps/chimera/internal/processresources/observer.go,none,Apache-2.0,a4084128bc4b9
 apps/chimera/internal/processresources/observer_test.go,none,Apache-2.0,59f3c6c34feb61d2f22e4e25973572fb2874a958271e64353ce78d8f4e1130a9
 apps/chimera/internal/processresources/sample.go,none,Apache-2.0,bdcb5bc9acb21583f4def8bf82b2d4e2f005f39f800558db10eed8abe92c0a78
 apps/chimera/internal/processresources/sample_test.go,none,Apache-2.0,7a22cfacb42a664e1a6490b79eaf8519685ddf1108d39644f8829abb1c937911
+apps/chimera/internal/qr/qr.go,new (1.2.0),Apache-2.0,e4043c65b84df950dd366f799951f5a2b4e08f22b5db252e04c47b00e4b7253e
+apps/chimera/internal/qr/qr_test.go,new (1.2.0),Apache-2.0,c7b7edb3ebcf0a5fbb36ecd06ad5f50c600c078f170d6e86ef0440575955eb55
 apps/chimera/internal/releasecheck/check.go,none,Apache-2.0,1db3d3f9c28db247ded47f3e0a52f39c0bbd1209a754fbf2af7e8bba3341bc54
 apps/chimera/internal/releasecheck/check_test.go,none,Apache-2.0,d4d4e84b719c20c336193a0afdd90889733304fd8ea7c2f0541f1aaf77604fce
 apps/chimera/internal/serversetup/setup.go,new (1.0.7),Apache-2.0,e5bce7a8adc6cf149dc554f564f80bcd49cb029d2ca514429b8910e3b519fa41
@@ -101,9 +106,11 @@ apps/chimera/local_safety_test.go,none,Apache-2.0,4acbfe15ddea764484a939506903f1
 apps/chimera/logs.go,none,Apache-2.0,0365586a81ce595e7b8ef02646d3964bd19daf9585dc294018fd52f863af5686
 apps/chimera/logs_test.go,none,Apache-2.0,0077bd58ef39598fc86f3c699721f867412038277f609432663296f68598ffd9
 apps/chimera/mac_darwin_test.go,new (1.1.0),Apache-2.0,5659c8c46efa0eef62233310fb554769f43662b27f70bb81be05f31a56200f6e
-apps/chimera/main.go,none,Apache-2.0,96856705a28b59480e8938f7c5e49860b06b109c4e65f3d9e222094ad1f3984d
+apps/chimera/main.go,none,Apache-2.0,82f0af2e2f162818b0134c5487b6d586a4b05a2058aa9be4b4c27dcc9d75666f
 apps/chimera/module_inventory.go,none,Apache-2.0,41f1c575ee914f7afb28d46f6d29cf12e1d67549e65a2454bfa674ef8e857224
 apps/chimera/module_inventory_test.go,none,Apache-2.0,d96ae893153f4b47e73ce985a7606affcab1fba61c73e54f2f049375505bf72d
+apps/chimera/move_into_place.go,new (1.2.0),Apache-2.0,7ce890de1dcbe062f8af571b5fa7aa8a5798044703c23635de9c59894f56b5ed
+apps/chimera/move_into_place_test.go,new (1.2.0),Apache-2.0,f2905ddc5e7f138be0d29369606b985ecb99bf2b1f3a182fa5a74ecc6050ac38
 apps/chimera/offline/directsetup/audit.go,none,Apache-2.0,7fdf0d6ddca162db9d7713bc200d1f45e4ae6a7e264b10d2749fc8548e03d4f4
 apps/chimera/offline/directsetup/audit_test.go,none,Apache-2.0,6526c4216a86f3e27015bbdbc7cd1999bdca462d0b07eaf5b5e4bc2d8f492acd
 apps/chimera/offline/directsetup/enrolled.go,none,Apache-2.0,4984344e83c64763f6003c04a1bce4ffb52b09ef446c655180744bf58ace76d7
@@ -152,29 +159,31 @@ apps/chimera/ordinary_profile_other.go,none,Apache-2.0,769a7fc2440380d3057b8eeb1
 apps/chimera/ordinary_windows_policy.go,none,Apache-2.0,023460d431197516cad068c196ee369423b5ff51bf2b667cce3181ddf082e2de
 apps/chimera/ordinary_windows_policy_test.go,none,Apache-2.0,f398e785f3a054d58edd010382fb9be1e2dfba12c7ba905f294c854d318ff007
 apps/chimera/process_resources_test.go,none,Apache-2.0,59ee36f10252db6a975244d3274cab5816fb61f9f67e1a80174790a919c83fb7
+apps/chimera/profile_qr.go,new (1.2.0),Apache-2.0,db865ffe057836b06c566c702ff0f3e9078cb1e8e8299a5edb10ba03c504d3fb
+apps/chimera/profile_qr_test.go,new (1.2.0),Apache-2.0,3c567c960a0b360ba6963d736a3f07b15ab238ccbcb82cb3079a8d290941af59
 apps/chimera/protection_readback_test.go,none,Apache-2.0,339ac9907e1dc680a24ca7e3eeb80336a37068f065fcad605229b359a41c07c6
-apps/chimera/protection_request.go,Apache-2.0,Apache-2.0,b169433961998b6ce559c7f56e070678d1210c8633b34b4a4ae5cc50b594bcde
+apps/chimera/protection_request.go,Apache-2.0,Apache-2.0,40920e007bee26dade4854b960b7d662e395939875c57111d05a47f3dbe8bc51
 apps/chimera/protection_request_test.go,none,Apache-2.0,be876da1486ff70808eae887e01c88bfd6119970b5857e6a48dcab7cbbfb6771
 apps/chimera/recover.go,new (round 21),Apache-2.0,c9b653a6d1ef1c86439eb8560d284460f749c2ec4fbc2767843b30f206d3498e
 apps/chimera/release_check.go,none,Apache-2.0,8afc2bc21aac025b9f3f26dd71db4b1c91797a6bcf03e0fd4ca4552c90749f26
 apps/chimera/release_check_test.go,none,Apache-2.0,507957bf0b56ad1706432f121cf772a152a20fad297ca692d93c3c866bc36d4a
 apps/chimera/release_report_nil_test.go,none,Apache-2.0,e2fbd524b106ff25563742df42dcdbcd5c299aa8ff94fc4aaceacfd5b9b16b45
 apps/chimera/restore_test.go,new (1.0.3),Apache-2.0,e54d62d270b3b4d5a5ec748a8f9d004e1627f879ca0f46c2874ce790c3527eea
-apps/chimera/running_instance.go,new (1.0.7),Apache-2.0,217a4cce50009980ad958ce490aeca4f69526802b1c5b74779919d7a8d123273
-apps/chimera/running_instance_test.go,new (1.0.7),Apache-2.0,8de0b0418a5cc782bb400492761d0ff78b2f9062a863bce44a2cf0f53fdf1f33
+apps/chimera/running_instance.go,new (1.0.7),Apache-2.0,ce8ac94e1d26ed3ff6f167136afd7a8223327e076f95dedff2c912ffd1a6e55a
+apps/chimera/running_instance_test.go,new (1.0.7),Apache-2.0,a2556dc257cd4170338698f01d3051efe0f2e1d832304c5a12e5055a94629e7f
 apps/chimera/security_test.go,none,Apache-2.0,97bb3badc88ab83a54964edb0a91601c55f7150af80b48fab6ec2ebaf0321152
 apps/chimera/server_setup.go,new (1.0.7),Apache-2.0,29de2f1f0ca25a580784b4e5759a2396a768b50f5fc049dff38cae8601b3d87f
 apps/chimera/server_setup_test.go,new (1.0.7),Apache-2.0,a8615c04a4d63c7aaf97abdd630ca74db01535c1961557976d210830dc1196cb
-apps/chimera/server_store.go,Apache-2.0,Apache-2.0,10674de13e650cce33555195bb3596b15f762eb70f99243a2f681aa6972066b0
+apps/chimera/server_store.go,Apache-2.0,Apache-2.0,1776e6d9d352d2bf0c2b0a20b0b963a8928a0a7754e6bb5d622caab75ae2fc0d
 apps/chimera/server_store_protect_other.go,Apache-2.0,Apache-2.0,cf9e342547657e88bde6f1afe2662fe24eb0e8ca916d1fab3e46baf11fce164f
 apps/chimera/server_store_protect_windows.go,Apache-2.0,Apache-2.0,e96000c25d08b7249e8bb72701d2e1c0dd3b6134fbe12c03d82b87b5859b9fb1
 apps/chimera/server_store_read.go,Apache-2.0,Apache-2.0,dfed05c99c48e7853de89f14a9fcc79796301671b21ecad8105f9cf172efc5ec
 apps/chimera/server_store_test.go,Apache-2.0,Apache-2.0,e87d63f94f411d788ac95e433d2bdd2ec3df95ed824cb9668d5c0ba433c51229
 apps/chimera/session_lifecycle.go,new (round 21),Apache-2.0,6b805a0b72dbf13df3ee993b03e39a77dfd6fc90dd5bdf3436658e85df698807
-apps/chimera/settings.go,new (1.0.7),Apache-2.0,82e21df155ffcc3457ec31be0e2523bfbb6c51ec7579fd1731c9efa639f57905
+apps/chimera/settings.go,new (1.0.7),Apache-2.0,79d227b6f1dae2a86753f3dff0286269cec93934db782605ec63e7f97c88ac4a
 apps/chimera/settings_test.go,new (1.0.7),Apache-2.0,704ff3cf0cd28e66f04800af255c549e7e2cf3017779ee4e72539c5cf6a051a2
 apps/chimera/shutdown_test.go,none,Apache-2.0,568c414cf75468262fe2c354eb5c3b24e89295cb7621ecf80cd42acfb26d521d
-apps/chimera/version.go,new (round 22),Apache-2.0,9ed33f73a7705b77bb993dcfa9a92c9abe8eaa765761e04f218377d27d3a97d3
+apps/chimera/version.go,new (round 22),Apache-2.0,3391b570e69ebeb1670068e489d986b58c8b274c2fa5b1634762961715d453ae
 apps/chimera/version_test.go,new (round 22),Apache-2.0,5bfb70d6a88a130ac518289794753505a61dc2f0f7f5345ad9bf3606474e9045
 chimera-core/configengine/ordinarypolicy/gateway.go,none,Apache-2.0,9e3b8a5537f35eee684b50e6a57fde587de51628a91250484b36241700f999b3
 chimera-core/configengine/ordinarypolicy/gateway_test.go,none,Apache-2.0,de7f2b64c3c89008801a7fff7f0928f64fab7d04b1def121f7b83f8f55524ec9
@@ -496,10 +505,13 @@ chimera-core/winstartup/policy.go,none,Apache-2.0,c97d56ea03185c1bf300a782da3c63
 chimera-core/winstartup/verification.go,none,Apache-2.0,4c29da644a33cf67cdc6cfb446be82ea2e65c3261d8c444b603807bef4b5771a
 chimera-core/winstartup/verification_test.go,none,Apache-2.0,11eda169a237106116d32219ef63581cecdcf9a18375a61f0efd866a72e47d6b
 integration/awg/admission_test.go,none,Apache-2.0,c88fbc1cf6f69fb5453566a1376cc2cedb6884f59e6d0bcd1be8650ec6a495b7
+integration/awg/android_host.go,new (1.2.0),Apache-2.0,0238dc74fce9f553aeba683ff105db2002da6a279659431c51f21d9d1c07005c
+integration/awg/android_plan.go,new (1.2.0),Apache-2.0,0a915dc925bdfc8d7f7664eda8f7c077659a5d71953f21e1f59489ae66ea3a53
+integration/awg/android_plan_test.go,new (1.2.0),Apache-2.0,a556c1068c003dd116d14bdb561ab007782c9f001a83c9ed11e2ecd1d7dd8886
 integration/awg/application_manager.go,Apache-2.0,Apache-2.0,6818d5380c311d38bfe8e3719b820e2e83a6b15b8da68237b345b61d4f2ecfd0
 integration/awg/application_manager_test.go,Apache-2.0,Apache-2.0,2248a5e9e92b0a2ff6a5d1e49fc3cd9dba046bd0107f69671cdce1f5fe306fe7
 integration/awg/application_profile_test.go,Apache-2.0,Apache-2.0,587dcdbb8ea44ee6f1528108de49e90d06caa619c738b9956bb13a4b00ff7916
-integration/awg/autopilot.go,new (round 11),Apache-2.0,46090a49ef646da3a27900cb4100a6064bba983dd9d13b18f15bc2114fa27f95
+integration/awg/autopilot.go,new (round 11),Apache-2.0,cdfa5a76f495f245d5f62fc1af29d64e49a2ca7deeb78de4adede4e71e0354b2
 integration/awg/autopilot_door_test.go,new (round 15),Apache-2.0,42f5fddf8e3030e40d679022a53372625378123cc424fcce6f20bcd43d575554
 integration/awg/autopilot_files_unix.go,new (round 12),Apache-2.0,32e9be8c31ee4f26022c4d8c2750eaee466e980d5566bc136207942b52130b5f
 integration/awg/autopilot_files_unix_test.go,new (final debug),Apache-2.0,24529a17145b5981b7f89c293f92e620b6bf55bab7f66efe879924dad4134a71
@@ -507,7 +519,7 @@ integration/awg/autopilot_files_windows.go,new (round 12),Apache-2.0,7e7ed9c90d1
 integration/awg/autopilot_fixture_test.go,new (round 11),Apache-2.0,dc08c293cc4b849a2d377b2b95f75447ce93d73b9d34b773b35af0e1a453340c
 integration/awg/autopilot_memory.go,new (round 11),Apache-2.0,4227d07157bfc39ab368d01da1eac75eec1d09da4667d8dc3fac89a05626c730
 integration/awg/autopilot_memory_test.go,new (round 18),Apache-2.0,f163c8ce30adb399c62d182928b4208ae4b51b585f23215c40195782d4e7e6a3
-integration/awg/autopilot_netid_linux.go,new (round 11),Apache-2.0,c213d639ead38ab8c31c72860e59119af50aa82d8b2b9e394a815cd7a5c070d5
+integration/awg/autopilot_netid_linux.go,new (round 11),Apache-2.0,917e22a6d59c9b4703cbbac28ab4b92605a81a5921537df9950c31a0c7135a80
 integration/awg/autopilot_netid_other.go,new (round 11),Apache-2.0,672a171dedc0b73d666f97e7eb6f5607165bdbe560fab7aa0479d45b5d3d0ae0
 integration/awg/autopilot_netid_tables.go,new (round 12),Apache-2.0,1962cc32f85626ff7abcd15ae053615f969dc9f7203aab14c03cc38e416d866e
 integration/awg/autopilot_netid_windows.go,new (round 12),Apache-2.0,fac8df83b88b96804d25796d31a5265498e940521d5d7607486239188ff71551
@@ -515,7 +527,8 @@ integration/awg/autopilot_network_test.go,new (1.0.4),Apache-2.0,9889b95f99260bd
 integration/awg/autopilot_paths.go,new (1.0.5),Apache-2.0,00a28790cd3887cc029286ffdb9ab854264da3aa1d82bce9a5a9c09ed7566e2d
 integration/awg/autopilot_paths_test.go,new (1.0.5),Apache-2.0,e53761271ea5a15992cf6deeaa39d96930a7eb2ee8c9f606e80468bc0ebfe95b
 integration/awg/autopilot_probe.go,new (round 11),Apache-2.0,3a7462955a8b224271aa479896525196734774d473ca2131bda7c2d5451c1a94
-integration/awg/autopilot_probe_unix.go,new (round 12),Apache-2.0,6b5dbc071cad13c1baab7dd39cd70680c5969d9e725310e3313be978e0e98d9c
+integration/awg/autopilot_probe_ping_test.go,new (1.2.0),Apache-2.0,6e5098eed339ce075b289977c86f09011a6a8d9c9427af0b7bd9ed793d5a5f70
+integration/awg/autopilot_probe_unix.go,new (round 12),Apache-2.0,a5400dbf610c0f6ebb1d3775340f0bd5f11c854afd67e6e4191e5342fcb8a0d6
 integration/awg/autopilot_probe_windows.go,new (round 12),Apache-2.0,62e8256438709ed01265d03dbeb0b6d72c4b17ed6fa86394f7f4ac91c8f47447
 integration/awg/autopilot_shape_test.go,new (round 17),Apache-2.0,95230c0e2e1ed194f67ce8954ce543798bd3a33209774423f9db70a771e5a178
 integration/awg/autopilot_test.go,new (round 11),Apache-2.0,c4dfd2254847911070d4d1782d3afdbc3f546db6048fc711ef58f65a6efc6fcd
@@ -572,6 +585,7 @@ integration/awg/configcompat/uapiwire/resource_preflight_test.go,none,Apache-2.0
 integration/awg/configcompat/uapiwire/setrequest.go,none,MIT,7a806195c80009df277de73874e8b51045159b7fb400379875314c23b6a8d41a
 integration/awg/configcompat/uapiwire/setrequest_test.go,none,Apache-2.0,a1dde1d75b03c1ae36fa468cd43aca999adc30bddcfd53df0daeccf8a78b0d34
 integration/awg/context_admission_test.go,none,Apache-2.0,9b73790d143703f1d365c127c53ac4eca9fe09b31ea683570c5a54650c63eb34
+integration/awg/create_tunnel.go,new (1.2.0),Apache-2.0,226e6c334a1f651adb078fe09fbf760510b8f3f6ace22f6ba6f269a1cc316a67
 integration/awg/device_cleanup.go,Apache-2.0,Apache-2.0,4ebaac11e98e1b079601551e4f6c81be6315490d2ad6de5666bf3c59d2a82b6d
 integration/awg/device_cleanup_test.go,Apache-2.0,Apache-2.0,0b32d3355a0966096efb36d5af426e2989baf1215d88b676a34bc7a0d1ff073c
 integration/awg/device_termination_test.go,none,Apache-2.0,d29dee85dc95eb447ecc4774791dc3e2b61d56f827d285c98dac9f962b63071e
@@ -583,7 +597,7 @@ integration/awg/endurance_recovery_lab_test.go,none,Apache-2.0,73277541461927901
 integration/awg/full_tunnel_default_peer_test.go,new (round 22),Apache-2.0,16e6c2410bfe60fce5857c833b436ecbd31cb86ec060de9603584ea09d427a6b
 integration/awg/fulltunnel.go,Apache-2.0,Apache-2.0,60fd00c4f8444617241c0ff3f13525f5b65aee8a583f38acddbf39af55a49e58
 integration/awg/fulltunnel_darwin.go,new (1.1.0),Apache-2.0,5772c145aeec29a19c6b9aa0c2213efb273c44faec9dd234996069f690973b1a
-integration/awg/fulltunnel_linux.go,Apache-2.0,Apache-2.0,2099d499aedc9d3a0bdb2282fe2323b08d906193633407956fc944f80f84c818
+integration/awg/fulltunnel_linux.go,Apache-2.0,Apache-2.0,e20a58e0b57eecf4814a3fd9825d0483d698c4599a02fb600af763875f31b4ff
 integration/awg/fulltunnel_other.go,Apache-2.0,Apache-2.0,d353a31c6ebdf30d487013580cec1381df7ec78e7b3df122abf50fe5dc02b8d2
 integration/awg/fulltunnel_windows.go,Apache-2.0,Apache-2.0,51f566b051b262cf7e5a8b2a257d33256b75c19f623c1a1160fd2706829f5b85
 integration/awg/fuzz_status_test.go,new,Apache-2.0,320a56a8fa18607f6895fc28559656c3d144051b49647da2cd91d6588818fb89
@@ -592,14 +606,14 @@ integration/awg/identity_profiles_test.go,none,Apache-2.0,d67516d33fb36b76d55f4c
 integration/awg/independent_genome_lab_test.go,Apache-2.0,Apache-2.0,9d5eb3a22cdaf2e740b166fdfbda7d16cab9ae07f7d6b5e7b388989de0ab2f47
 integration/awg/internet_check.go,new (1.0.6),Apache-2.0,b5110b96d61f2b30a07a5bbbbbd1a47937f0fdab3602c1b897ca2e4f4f71e8b0
 integration/awg/internet_check_test.go,new (1.0.6),Apache-2.0,e0aaf5238c07cedb0dfa359e292fd558b2132c3ffd4bee9a52c17c6639121ead
-integration/awg/ipv6.go,new (1.0.8),Apache-2.0,587d652a2a579b7b455c3394eb013849b3a6999a4db78c737dd84a71c08bac14
-integration/awg/ipv6_linux.go,new (1.0.8),Apache-2.0,d170388bb7a6025455b80c769c1e7678f968d3756449a9c5d642d8f18bbb0958
+integration/awg/ipv6.go,new (1.0.8),Apache-2.0,fed06619b9bf50e84f0b1eb8a8b93e75e8b169e5d987ef2bdab66f4c78df3969
+integration/awg/ipv6_linux.go,new (1.0.8),Apache-2.0,56638a1a647eebc17de31564bc4accd847db203e1ef76ba2231acdc9124ff1a3
 integration/awg/ipv6_linux_test.go,new (1.0.8),Apache-2.0,e71f9d9b64cbac82931951d80b01b99a560fa04cdf8acd5c2c5d884417a51298
 integration/awg/ipv6_other.go,new (1.0.8),Apache-2.0,c94686a4f2659a0f72774053a89778eef6361206f90fc1c5a1c17caec4c27293
 integration/awg/ipv6_test.go,new (1.0.8),Apache-2.0,5197faff3a182469e86d6afa05da301c244153eafa5429b92e1d7b2030325e8e
 integration/awg/ipv6_windows.go,new (1.0.8),Apache-2.0,4e1d2d901209da5c0d92f836d58e6973e1c3d5cc3aed35bb638854fcf8ebee2a
-integration/awg/keep_blocked.go,new (1.0.9),Apache-2.0,75686a5e9b53a0c68a093cd14993d19806e973c72dbc78491970d9c0b86a7a46
-integration/awg/keep_blocked_linux.go,new (1.0.9),Apache-2.0,0b5d99c9f218b9cee784ebf1a76133663392acb529d1a6e19a12f77f7fa434a0
+integration/awg/keep_blocked.go,new (1.0.9),Apache-2.0,2bd1f11ab742b267a5d0cd1f9b554ccdd991f8151b5c38a9a63c9e1956f4760a
+integration/awg/keep_blocked_linux.go,new (1.0.9),Apache-2.0,0338b25ef6f9110fac7c9386924f20fc0dcfd919d40b0969f45dc80cf0c3abd5
 integration/awg/keep_blocked_linux_test.go,new (1.0.9),Apache-2.0,9210fcfd2e1dd3ce63100a65548046924acdad6bab45ac8e463ec4112951b1cb
 integration/awg/keep_blocked_other.go,new (1.0.9),Apache-2.0,11a54c715d22d52b5079aaa287f98e26823d6b70bd9e3bdb0c5684e1bd019d72
 integration/awg/keep_blocked_windows.go,new (1.0.9),Apache-2.0,ce94bc4f214bf89b085ca0b77be79e72d7c33e6cc4779263495ea17f4a0d7f23
@@ -607,7 +621,7 @@ integration/awg/local_observation_integration_test.go,Apache-2.0,Apache-2.0,4408
 integration/awg/loopback_integration_test.go,none,Apache-2.0,a78cd28f889589f80cffbdb9b352bcef739ab3aae9cb175536194e2ba348b12a
 integration/awg/mac_plan.go,new (1.1.0),Apache-2.0,43ad94d21c07e62bc15bd2302b7f41b2e2efdaf59c5249e02b75ac66775da626
 integration/awg/mac_plan_test.go,new (1.1.0),Apache-2.0,40cd014c3071b631e69b703224ace7ccb2df58928a6d59af0460ddb7e256c1ec
-integration/awg/manager.go,none,Apache-2.0,a2c62f97a1ebdb9395cd54571b2ce1a088d3c9cbc0f42c6ae5939b92f35f6950
+integration/awg/manager.go,none,Apache-2.0,80b50e11470498f2471a47bd4404126b075f53cb8812e22099b219426952ced9
 integration/awg/manager_cleanup_test.go,none,Apache-2.0,231721f0138af72ea5410483f7af2dd91c2d2ab9fb3e3d7712193306fdfe4754
 integration/awg/manager_status_test.go,none,Apache-2.0,a900fb2c9a3e153cb5134475e5c8173b7eb9d37a480062c0b61e58311a952e13
 integration/awg/mobility_runner.go,Apache-2.0,Apache-2.0,4ce2b8e1e48e3e24b14fd46dec7d200da2c0b4f50241c988701c2d3f7f34e33d
@@ -617,7 +631,7 @@ integration/awg/native_execution_test.go,Apache-2.0,Apache-2.0,a4a67d7cacc5a5971
 integration/awg/network_cleanup_interrupted_test.go,Apache-2.0,Apache-2.0,272669dabf77d03afed0ba59c7edd4d897510f21b56c8b491b1219f25f235666
 integration/awg/network_configurator_test.go,Apache-2.0,Apache-2.0,1c1176f1bc5a6667d7c94e124e18e48648071366c58b5bddce7f757ced926851
 integration/awg/network_coverage_test.go,none,Apache-2.0,71c6f36b7df83a41cbf21b6ae39133cf45e094fa15cfcc620f7fbf6b60c18bc0
-integration/awg/network_linux.go,none,Apache-2.0,56b9af66b7867f1e4605d8e044aedc6779ab4ade6e5fde62515af9a73404e197
+integration/awg/network_linux.go,none,Apache-2.0,b35a394fe005bf20ec4a0a247ea5638c5fb8bfd257fab145b7e7bea4c417f717
 integration/awg/network_other.go,none,Apache-2.0,44ee24d3683fcd82aa32f9e57880804de10417b681db2f12b6c961fd2221c425
 integration/awg/network_owner_linux_test.go,none,Apache-2.0,27a56077daa85438db9d88ee854df8405d9a68fb6e504134afc0c66fdc95b5c8
 integration/awg/network_owner_windows_test.go,none,Apache-2.0,1a46bada86274f2b42adeec828385c9c74d1243fb3b6625ce97db92b913fac50
@@ -632,14 +646,14 @@ integration/awg/pq.go,new (round 21),Apache-2.0,88fa33fa1ac70d1f4588892e897b2ad5
 integration/awg/pq_store.go,new (round 21),Apache-2.0,4b414fcf3e13cf3c3d9052bc7835c7341ca5c80bfa314b1018ede72bfea3109d
 integration/awg/pq_store_unix.go,new (round 21),Apache-2.0,d666d3098eb1eecafdc344312d06eed7077e4ff139e9ec77e37eb374cfea7b4d
 integration/awg/pq_store_unix_test.go,new (round 21),Apache-2.0,ec4056683e4bff0e19960dea956272855237ae7bb4df4bb8d78b9de86eb21d81
-integration/awg/pq_store_windows.go,new (round 21),Apache-2.0,a6fcd80ed007f3462da71ac1585dfdc9848bc0d5ce2dc907b85859d4e514cc4f
+integration/awg/pq_store_windows.go,new (round 21),Apache-2.0,8065db58870b7949779b94415c54ed3e3e619968532c11837e36fe6a98bee8ab
 integration/awg/pq_test.go,new (round 21),Apache-2.0,7548258dc205d1e58d2d790378daaaa789487f98725669ffd08b26993a9156e3
 integration/awg/profile.go,none,Apache-2.0,f1cd870ecf5deaab9375822c7ac504dbf27ad264268942e0240c9f5722d38dd9
 integration/awg/prototype_features_test.go,Apache-2.0,Apache-2.0,485e13023b65410ccd9c25210dcdd31abf92f11fed433384a1fe12fdfd684311
 integration/awg/rebind_unix.go,new (1.1.0),Apache-2.0,dcd8499b303201334121774f2379b9531a0da538ec32403a597d800a929352de
 integration/awg/receive_recovery.go,Apache-2.0,Apache-2.0,226ffb05d1f668efcc9c887f45cbe98764bafe30ae5293cd558cbdc4911c4c7a
 integration/awg/receive_recovery_test.go,none,Apache-2.0,39e6f185592a0d4c51481fa47e03f69ee9dc8c3c0861f657b02d416e92fb9eec
-integration/awg/recover_linux.go,new (round 21),Apache-2.0,8596abb6cbacef57851eab3ac752fac2f444d7e630e5b2ad8ecd6bd8e0016040
+integration/awg/recover_linux.go,new (round 21),Apache-2.0,4162e139b644ee4d1fb196ab380ee3e0cd67536350ded25c52ab10b9dbacc8b7
 integration/awg/recover_other.go,new (round 21),Apache-2.0,0d34c072584212a0531fb2477a4660e0cdd696e6b14eba3eb86288215a3cd5de
 integration/awg/recover_windows.go,new (round 21),Apache-2.0,1ec3e162b304a8334b1fd7ddea494d5ac290fd211f5723c0b05501ef8ce48ec4
 integration/awg/restored_helpers_test.go,new (round 22),Apache-2.0,b3cb116fb801be41e0df7b8f3f8851f0ede00425535f18e42a270da114ba329c
@@ -651,8 +665,8 @@ integration/awg/testsupport_test.go,new (round 22),Apache-2.0,edddfcf29d4d6ae194
 integration/awg/testsupport_wrappers_test.go,new (round 22),Apache-2.0,aad1ccb60b855cf9dd00d3b6f9899cdee2167f9bae734456bed423c0038f326d
 integration/awg/transport.go,none,Apache-2.0,1a290cba975b69d6f82799ffd4ea7ac6ed0091d3a539d16b90ef2db506d81363
 integration/awg/transport_test.go,none,Apache-2.0,832a45781c32a6d1399c515332bc7436508f6575235717b503146393963f181a
-integration/awg/tun.go,none,Apache-2.0,f9b854b8cb41991d110c98425099e5629f1caba7697051a9cd003c3c2bc3ccd0
-integration/awg/tun_test.go,none,Apache-2.0,7eb583a658458cb2af9e2719d3802eeb3926a19c9dbbdb413fb8a284078c2bdf
+integration/awg/tun.go,none,Apache-2.0,25acaa258e2d42f31d7788d589fe1c284331056df95c4522bbf2d09e7dab376c
+integration/awg/tun_test.go,none,Apache-2.0,2d259d0e6f25a0b46c5e6029a8fd66de01e589588b9a4b6be5836a5fad5ccd28
 integration/awg/udp_receive_windows_test.go,new (R24 native qualification),Apache-2.0,2af187f8b759c9c8a62d28cba713d2fa5b6ebf42a1c69dd3b18fb1ec93040a17
 integration/awg/windows_fulltunnel_admission_test.go,none,Apache-2.0,dd3207e606bf69f627a3f7732a6498f1d780fec7acd6c7358a31e708714ef602
 platform/configstorefs/bounded_read_test.go,Apache-2.0,Apache-2.0,1c5f37227e512ae747b9ff08ff407363d7901b6a5cf500894d353112139f47c6
@@ -674,11 +688,13 @@ platform/resourceprobe/probe_other.go,Apache-2.0,Apache-2.0,d2d013fb68414f4c164d
 platform/resourceprobe/probe_other_test.go,Apache-2.0,Apache-2.0,c6728cf6aa30917a9be8778d8aa1a859fda4df0506e84e2d6c886993c59d9561
 platform/resourceprobe/probe_windows.go,Apache-2.0,Apache-2.0,54072d85d37d0f998424eddb06094c73ba6472f83edee2ddbd406745d921fc88
 platform/resourceprobe/probe_windows_test.go,Apache-2.0,Apache-2.0,89a1f9716c69fc4f8dfd2fc9bfb3748d24a1109c0808237405236b983818ee36
+tools/ci/phone_fetch.go,new (1.2.0),Apache-2.0,8fa78ab29f6b62119da6e9c3906cc777d24853a3184abf965e3ff70fe48812c9
 tools/core_import_boundary.go,Apache-2.0,Apache-2.0,02a5720c7c327781dffdab5f124635c73724aab24a19d450ad3e5af8f7a5f360
 tools/go_module/doc.go,Apache-2.0,Apache-2.0,a78cc0e8f0ba2afa32e55417d4549555da20fe96c063eebfa6e3cce29e89a1d0
 tools/go_module/example_test.go,Apache-2.0,Apache-2.0,a9c558ead3bd48cf91ed67b60366e70aecd7f90899f64ea8274a3dd006f2fd72
 transport/door/cert.go,new (round 15),Apache-2.0,7c90455875bd28c0cc1d04b62c049756dd1b8c2ee6ed78d578bb47f6ff0e2ed2
 transport/door/door_test.go,new (round 15),Apache-2.0,2665d2a947bb8c144f52d22e5b8a51a6325b1bbdbf3015d8e0b20d9701dc5131
+transport/door/outside.go,new (1.2.0),Apache-2.0,455caa046809e960a142a7a447a42f72847784072b5f7866c0257d16cd9ace4d
 transport/door/proof.go,new (round 15),Apache-2.0,528f898dac2458f0153e075d5e62f4855214e64554d0ff97a5423fcd95f08a5d
 transport/door/site.go,new (round 15),Apache-2.0,47c08e71bfc1ccca99a175f6688549911760edfe8324f198a1de606f50833aee
 transport/netguard/dns_readback_test.go,none,Apache-2.0,45e31576cf710546719ab4fdee20b2028b9a640e2a45eae5a4b8fe19a0a254ec
@@ -810,6 +826,7 @@ transport/quicbridge/masque_rx_test.go,MIT,Apache-2.0,ab775d8f38ed7ba22073d52597
 transport/quicbridge/masque_test.go,none,Apache-2.0,065b15aa19fc1b25b6c90bc4c3d97bf923c0a0f8af76e48e15548f20fd54e271
 transport/quicbridge/masque_tx.go,MIT,Apache-2.0,77159fde2aa475b8a35bde6cc01927f18f9bcf9f43ae02ecca65a5cd583366ba
 transport/quicbridge/masque_tx_test.go,MIT,Apache-2.0,02b0f1502b43f2a30399f16b8f0aadab8b11f4b1bffcbee09e47deb5743fd71c
+transport/quicbridge/outside.go,new (1.2.0),Apache-2.0,3c15e8912344f6c854ab78adc84e84d39a86bcddd6bda801b08c0308ca36e91e
 transport/quicbridge/restored_test.go,new (round 22),Apache-2.0,407b61d63621c17505eae34c143246f119098e9d11c72d1b24caa1ad99859e08
 transport/quicbridge/testsupport_test.go,new (round 22),Apache-2.0,c5c013362edcaa9cd98202f542a96ad150a4169870502c9a4c9ef8e213d19146
 transport/quicbridge/v11117_mtu_test.go,none,Apache-2.0,fef0f5e72ac3d6028840e3a13eab5d7fba8e3a210d72e2280b20cf8bed22bcf0
@@ -828,7 +845,7 @@ transport/tlsbridge/credential_pem.go,none,Apache-2.0,c3fce5ba54da7c2fdbf3813b04
 transport/tlsbridge/credentials.go,Apache-2.0,Apache-2.0,712d8b8853452c6d82c6ee0e7cefb22997bf1a81ffe7067f8110badb76fb5d5b
 transport/tlsbridge/credentials_files_unix_test.go,new (round 22),Apache-2.0,d78e9c2be974357ed208c58949d260534c022e8e7e56c3cd4c30c2576912da52
 transport/tlsbridge/credentials_test.go,Apache-2.0,Apache-2.0,c55521211cf1fbaba50e9169652ce3143c30a0ca8ef9b095d446a68163018ba8
-transport/tlsbridge/door.go,new (round 15),Apache-2.0,600a13926a70477770d99632f8ca093ab74ed5553ee4642fe28153746dcb3945
+transport/tlsbridge/door.go,new (round 15),Apache-2.0,d43d9df88180bd40f209e546b5a6ba69395428e0ef81d7d9433b1a7fc9bbf609
 transport/tlsbridge/door_fingerprint_test.go,new (round 16),Apache-2.0,d38a988a0352eed3d81d5ea5ed419c69e84da419882d5242342dfe6b3f1afc18
 transport/tlsbridge/door_test.go,new (round 15),Apache-2.0,bfc67ebf6e1ff842acc2bfc2bc6013d21672889fa5bd5e13a215edaaf06894c7
 transport/tlsbridge/helpers_restored_test.go,new (round 22),Apache-2.0,41809c4ebbb6361322ceea58f24802b255c9af028b12ab454fe5a81c124125f1
@@ -841,7 +858,7 @@ transport/tlsbridge/relay.go,Apache-2.0,Apache-2.0,2244e41f442bd78dcde881c4a7066
 transport/tlsbridge/relay_batch_test.go,new (1.0.1 qualification),Apache-2.0,4088380a447d18620c83dc29fdc3304f62f0108ed50bd0f4cf9c5abb28e48dc8
 transport/tlsbridge/relay_metrics.go,Apache-2.0,Apache-2.0,a8fa156ce9f596db2b33ffa3029d61ba656b8f129ee3187daaab6a5cc438b38d
 transport/tlsbridge/relay_metrics_test.go,Apache-2.0,Apache-2.0,b282a5bf907e2840403ce42942b78ec92453b309e4bb026a4440db58b7a139e1
-transport/tlsbridge/session.go,Apache-2.0,Apache-2.0,33c161620f2f0926ffa90e961a477d440d8a49b113ca8383840a75dfb744482a
+transport/tlsbridge/session.go,Apache-2.0,Apache-2.0,0614ce72f3f51daa7adaf69b3c6cc3a3a03e471457ca762af257daa2b045430d
 transport/tlsbridge/socket_unix.go,Apache-2.0,Apache-2.0,25ed6cabfec8dc307e7d6fde1339861ee558ee21ff4beef9a8fce9839fd5c255
 transport/tlsbridge/socket_windows.go,Apache-2.0,Apache-2.0,c58db8ae4feaef68c08b237762b4285ddd7cd88560707062e16664d1593a8a76
 transport/tlsbridge/testsupport_test.go,new (round 22),Apache-2.0,476126455a7339722c3170f793b2c2887d971e257d7840cfefa303f77872daef

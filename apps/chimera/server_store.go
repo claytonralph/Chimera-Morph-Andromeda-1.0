@@ -271,7 +271,7 @@ func writeServerStore(path string, c serverCollection) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	return moveIntoPlace(name, path)
 }
 
 func removeServerStore(path string) error {

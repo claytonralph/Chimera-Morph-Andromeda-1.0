@@ -76,6 +76,7 @@ type appServer struct {
 	backupCancel   context.CancelFunc
 	backupState    *backupView
 	setupJob       serverSetupJob
+	auto           autoConnecting
 	autostartState func() bool // tests replace these two
 	autostartSet   func(bool) error
 }
@@ -176,25 +177,56 @@ func main() {
 	if *background {
 		leaveConsole()
 	}
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	err := runApp(sig, hostOptions{iface: *iface}, func(launchURL string, logs *LogStore) {
+		if *background {
+			return
+		}
+		if !*noBrowser && opensPage {
+			go func() {
+				if err := openBrowser(launchURL); err != nil {
+					logs.Add("WARN", "could not open browser automatically; use the local launcher")
+				}
+			}()
+		} else {
+			fmt.Println("Open this private local URL in your browser: " + launchURL)
+		}
+	})
+	signal.Stop(sig)
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+// hostOptions is what differs between the systems Chimera runs on.
+type hostOptions struct {
+	iface   string
+	started func(*appServer) // may be nil
+}
+
+// runApp serves the page and owns the VPN until the user quits. ready gets the
+// private address of the page.
+func runApp(sig <-chan os.Signal, host hostOptions, ready func(string, *LogStore)) error {
 	logs, diagnostics, err := composeDesktopTelemetry()
 	if err != nil {
-		log.Fatal("diagnostics initialization failed")
+		return errors.New("diagnostics initialization failed")
 	}
 	// Reserve the local control prerequisites before constructing the
 	// adapter owner. Failure here cannot leave an admitted native session.
 	local, err := sessionlifecycle.ReserveLocal()
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	listener := local.Listener
 	defer listener.Close()
 	logf := func(level, message string) { logs.Add(level, message) }
 	logs.Add("INFO", "Chimera Core desktop controller starting; VPN profile remains in memory only")
 	mux := http.NewServeMux()
-	app := &appServer{logs: logs, token: local.Token, origin: local.Origin, defaultIface: *iface, shutdownDone: make(chan error, 1), diagnostics: diagnostics}
+	app := &appServer{logs: logs, token: local.Token, origin: local.Origin, defaultIface: host.iface, shutdownDone: make(chan error, 1), diagnostics: diagnostics}
 	if err := configureDesktopBackend(app, logf); err != nil {
 		_ = listener.Close()
-		log.Fatal(err)
+		return err
 	}
 	app.processResources, err = processresources.NewObserver()
 	if err != nil {
@@ -216,7 +248,11 @@ func main() {
 	mux.HandleFunc("/api/restore", app.authorized(app.restore))
 	mux.HandleFunc("/api/keygen", app.authorized(app.keygen))
 	mux.HandleFunc("/api/quit", app.authorized(app.quit))
+	mux.HandleFunc("/api/qr", app.authorized(app.qrCodes))
 	app.applySettings(app.loadSettings())
+	if host.started != nil {
+		host.started(app)
+	}
 	server := &http.Server{
 		Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		// Connecting on Windows runs several native commands in turn; the
@@ -224,8 +260,6 @@ func main() {
 		WriteTimeout: 3 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20,
 	}
 	app.server = server
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	starting, stopStarting := context.WithCancel(context.Background())
 	defer stopStarting()
 	retire := func() {}
@@ -234,27 +268,16 @@ func main() {
 		retire = app.announceRunning(launchURL)
 		go app.connectAtStart(starting)
 		logs.Add("INFO", "Loopback-only control UI listening at "+app.origin)
-		if *background {
-			return
-		}
-		if !*noBrowser && opensPage {
-			go func() {
-				if err := openBrowser(launchURL); err != nil {
-					logs.Add("WARN", "could not open browser automatically; use the local launcher")
-				}
-			}()
-		} else {
-			fmt.Println("Open this private local URL in your browser: " + launchURL)
-		}
+		ready(launchURL, logs)
 	}, func(err error) {
 		log.Printf("shutdown cleanup failed; replacement refused; retry shutdown: %v", err)
 	})
-	signal.Stop(sig)
 	stopStarting()
 	retire()
 	if serveErr != nil {
-		log.Fatalf("application shutdown: %v", serveErr)
+		return fmt.Errorf("application shutdown: %w", serveErr)
 	}
+	return nil
 }
 
 func (a *appServer) index(w http.ResponseWriter, r *http.Request) {
@@ -491,6 +514,7 @@ func (a *appServer) disconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *appServer) stopConnection() lifecycleResponse {
+	a.auto.stop()
 	a.stopWatchingServer() // before waiting for a move to end
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()

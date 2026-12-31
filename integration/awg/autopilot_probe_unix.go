@@ -8,14 +8,18 @@ import (
 	"encoding/binary"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 type autopilotProbe struct {
 	target netip.Addr
 	once   sync.Once
 	icmp   net.PacketConn
+	ping   bool // the system numbers the requests, see openPing
 	seq    uint16
 
 	mu      sync.Mutex
@@ -32,8 +36,27 @@ func (p *autopilotProbe) open() {
 	p.pending = map[uint16]time.Time{}
 	if c, err := net.ListenPacket("ip4:icmp", "0.0.0.0"); err == nil {
 		p.icmp = c
-		go p.readICMP(c) // replies are timed when they arrive, not when collected
+	} else if c, err := openPing(); err == nil {
+		p.icmp, p.ping = c, true
 	}
+	if p.icmp != nil {
+		go p.readICMP(p.icmp) // replies are timed when they arrive, not when collected
+	}
+}
+
+// openPing opens the kind of ping socket that Android, and most Linux systems,
+// give to every program. The system fills in the identifier and hands over
+// only the answers to this socket.
+func openPing() (net.PacketConn, error) {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, unix.IPPROTO_ICMP)
+	if err != nil {
+		return nil, err
+	}
+	unix.CloseOnExec(fd)
+	_ = unix.SetNonblock(fd, true)
+	f := os.NewFile(uintptr(fd), "ping")
+	defer f.Close()
+	return net.FilePacketConn(f)
 }
 
 func (p *autopilotProbe) finish(r autopilotProbeResult) {
@@ -60,7 +83,11 @@ func (p *autopilotProbe) send() {
 		copy(msg[8:], "chimera!")
 		binary.BigEndian.PutUint16(msg[2:], icmpChecksum(msg))
 		_ = p.icmp.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
-		if _, err := p.icmp.WriteTo(msg, &net.IPAddr{IP: p.target.AsSlice()}); err == nil {
+		var to net.Addr = &net.IPAddr{IP: p.target.AsSlice()}
+		if p.ping {
+			to = &net.UDPAddr{IP: p.target.AsSlice()}
+		}
+		if _, err := p.icmp.WriteTo(msg, to); err == nil {
 			p.mu.Lock()
 			p.pending[p.seq] = time.Now()
 			p.mu.Unlock()
@@ -103,11 +130,17 @@ func (p *autopilotProbe) readICMP(c net.PacketConn) {
 			return
 		}
 		arrived := time.Now()
-		ip, ok := from.(*net.IPAddr)
-		if !ok || n < 8 || buf[0] != 0 || binary.BigEndian.Uint16(buf[4:]) != autopilotProbeID {
+		var ip net.IP
+		switch a := from.(type) {
+		case *net.IPAddr:
+			ip = a.IP
+		case *net.UDPAddr:
+			ip = a.IP
+		}
+		if n < 8 || buf[0] != 0 || !p.ping && binary.BigEndian.Uint16(buf[4:]) != autopilotProbeID {
 			continue
 		}
-		if a, ok := netip.AddrFromSlice(ip.IP); !ok || a.Unmap() != p.target {
+		if a, ok := netip.AddrFromSlice(ip); !ok || a.Unmap() != p.target {
 			continue
 		}
 		seq := binary.BigEndian.Uint16(buf[6:])

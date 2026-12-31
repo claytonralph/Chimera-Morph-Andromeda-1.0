@@ -124,7 +124,7 @@ func normalizeNativeWrite(platform string, raw, submitted int, err error) (confi
 	if submitted == 0 {
 		return 0, 0, err
 	}
-	if platform == "linux" {
+	if platform == "linux" || platform == "android" {
 		if raw < 0 {
 			return 0, submitted, errors.Join(err, errors.New("negative native TUN byte count"))
 		}

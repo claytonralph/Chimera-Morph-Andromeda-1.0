@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -93,6 +94,37 @@ func (a *appServer) announceRunning(address string) func() {
 
 var startRetry = 5 * time.Second // tests shorten it
 
+// autoConnecting is what the app does without the user: connecting at start,
+// and trying again. OFF ends all of it.
+type autoConnecting struct {
+	sync.Mutex
+	stops map[*context.CancelFunc]bool
+}
+
+func (t *autoConnecting) begin(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	t.Lock()
+	defer t.Unlock()
+	if t.stops == nil {
+		t.stops = map[*context.CancelFunc]bool{}
+	}
+	t.stops[&cancel] = true
+	return ctx, func() {
+		cancel()
+		t.Lock()
+		defer t.Unlock()
+		delete(t.stops, &cancel)
+	}
+}
+
+func (t *autoConnecting) stop() {
+	t.Lock()
+	defer t.Unlock()
+	for cancel := range t.stops {
+		(*cancel)()
+	}
+}
+
 // connectAtStart turns the VPN on with the server that was used last. The
 // network may still be coming up right after the computer started.
 func (a *appServer) connectAtStart(ctx context.Context) {
@@ -105,6 +137,8 @@ func (a *appServer) connectAtStart(ctx context.Context) {
 		return
 	}
 	config := saved.Profiles[saved.Selected].Config
+	ctx, done := a.auto.begin(ctx)
+	defer done()
 	for try := 1; try <= 40; try++ {
 		if a.manager.Status().Active || !a.loadSettings().AutoConnect {
 			return
