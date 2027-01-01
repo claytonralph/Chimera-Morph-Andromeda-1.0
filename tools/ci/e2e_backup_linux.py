@@ -137,10 +137,10 @@ def scenario(lab):
     check('it is back when a server is', wait(lambda: lab.at(e.SERVER, 1) or lab.at(BACKUP, 1), 60, .3), lab.backup())
 
     # Without a network, moving makes no sense.
-    moves = lab.app_log().count('Moving to')
+    moves = {l for l in lab.app_log().split('\n') if 'Moving to' in l}  # the log forgets its oldest lines
     run('ip', '-n', e.NS['cli'], 'link', 'set', 'eth0', 'down')
     time.sleep(50)
-    check('without a network it stays where it is', lab.app_log().count('Moving to') == moves)
+    check('without a network it stays where it is', not {l for l in lab.app_log().split('\n') if 'Moving to' in l} - moves)
     run('ip', '-n', e.NS['cli'], 'link', 'set', 'eth0', 'up')
     run('ip', '-n', e.NS['cli'], 'route', 'replace', 'default', 'via', '192.168.50.1', 'dev', 'eth0')
     check('and works when the network is back', wait(lambda: lab.at(e.SERVER, 1) or lab.at(BACKUP, 1), 60, .3), lab.transport())
