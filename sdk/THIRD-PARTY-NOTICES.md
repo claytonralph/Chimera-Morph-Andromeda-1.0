@@ -54,6 +54,11 @@ The separate amneziawg-tools project is GPLv2. It is deliberately not included o
 - `github.com/klauspost/compress` v1.20.2, BSD-3-Clause (Copyright (c) 2012 The Go Authors, Copyright (c) 2019 Klaus Post). Its LICENSE also covers `snappy/*` (BSD-3-Clause) and `gzhttp/*` (Apache-2.0); only `zstd` is linked.
 - Scope: imported only by `transport/tlsbridge` and `transport/quicbridge` (the device side of the website disguise on TLS and on QUIC), so a device's TLS and QUIC handshakes are Chrome's. Module sums are in `transport/tlsbridge/go.sum` and `transport/quicbridge/go.sum`. Full licence texts are in `THIRD-PARTY-LICENSES.txt`, which `tools/third-party-licenses.sh` regenerates from the modules linked into the binaries.
 
+## StevenBlack hosts list (names of ad and tracking services)
+
+- https://github.com/StevenBlack/hosts, MIT: Copyright (c) Steven Black. Its sources have licences of their own.
+- Scope: data, not in this repository or the packages. A server downloads it only when one of its devices asks for ads to be blocked.
+
 ## ZXing core (reads QR codes in the Android app)
 
 - `com.google.zxing:core` 3.5.3, Apache-2.0: Copyright the ZXing authors.

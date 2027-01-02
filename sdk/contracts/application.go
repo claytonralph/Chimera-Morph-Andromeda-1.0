@@ -63,9 +63,11 @@ type Status struct {
 	VPNDNSConfigured bool   `json:"vpn_dns_configured"`
 	ContinuousPQ     string `json:"continuous_pq,omitempty"` // post-quantum key renewal: starting, active, renewing, recovering
 	PQRenewedAt      string `json:"pq_renewed_at,omitempty"`
-	PQRenewals       uint64 `json:"pq_renewals,omitempty"`
-	KillSwitch       bool   `json:"kill_switch"`
-	LastError        string "json:\"last_error\""
+	// SecondServer is set with two servers in a row: "waiting" or "connected".
+	SecondServer string `json:"second_server,omitempty"`
+	PQRenewals   uint64 `json:"pq_renewals,omitempty"`
+	KillSwitch   bool   `json:"kill_switch"`
+	LastError    string "json:\"last_error\""
 	// Chimera Core readback (local evidence only, never remote delivery).
 	Modules           []ModuleStatus       `json:"modules,omitempty"`
 	ResearchStarted   uint64               `json:"research_started,omitempty"`
