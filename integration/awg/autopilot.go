@@ -1159,7 +1159,7 @@ func (m *Manager) startAutopilotClient(dev *awgdevice.Device, bind *autopilotBin
 		return nil, err
 	}
 	run := &autopilotRun{log: m.log, dev: dev, mobDev: dev, bind: bind, base: cfg, files: files, peerKey: peerKey, backend: port, brain: brain, mobPlan: plan, mobKeys: keys, net: network, memory: store,
-		probe: &autopilotProbe{target: autopilotProbeTarget(cfg)}, pool: pool, tunnels: tunnels, reach: newPathReach(cfg), addrs: pathAddrs(pool), cooling: map[autopilotPath]pathCooling{},
+		probe: &autopilotProbe{target: autopilotProbeTarget(cfg), via: m.second.network()}, pool: pool, tunnels: tunnels, reach: newPathReach(cfg), addrs: pathAddrs(pool), cooling: map[autopilotPath]pathCooling{},
 		handshake: deviceHandshake(dev, peerKey)}
 	if core := m.core; core != nil {
 		run.inbound = core.inboundPackets.Load

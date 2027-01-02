@@ -103,6 +103,8 @@ jobs:
         run: sudo python3 -B tools/ci/e2e_ipv6_linux.py server app evidence/ipv6
       - name: A backup server takes over
         run: sudo python3 -B tools/ci/e2e_backup_linux.py server app evidence/backup
+      - name: Two servers in a row
+        run: sudo python3 -B tools/ci/e2e_second_linux.py server app evidence/second
       - name: The server next to Docker, ufw, firewalld and busy ports
         run: |
           # Installed for its programs only; the host's own firewall stays off.
@@ -141,7 +143,7 @@ jobs:
           mkdir server
           tar -xzf packages/chimera-server-*-linux-${{ matrix.arch }}.tar.gz -C server --strip-components=1
           # The version people have now, to update it as they would.
-          old=1.1.0
+          old=1.2.0
           curl -fsSL --retry 3 -o old.tar.gz "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-server-$old-linux-${{ matrix.arch }}.tar.gz"
           mkdir older
           tar -xzf old.tar.gz -C older --strip-components=1
@@ -178,7 +180,7 @@ jobs:
           Expand-Archive $zip.FullName -DestinationPath unpacked
           $package = (Get-ChildItem unpacked -Directory).FullName
           # The version people have now, to update it as they would.
-          $old = '1.1.0'
+          $old = '1.2.0'
           Invoke-WebRequest -UseBasicParsing "https://github.com/${{ github.repository }}/releases/download/v$old/chimera-$old-windows-${{ matrix.arch }}.zip" -OutFile old.zip
           Expand-Archive old.zip -DestinationPath older
           $older = (Get-ChildItem older -Directory).FullName
@@ -259,6 +261,8 @@ jobs:
           python3 -B tools/prepare_awg.py
           python3 -B tools/prepare_quic.py
       - name: Race tests and server setup
+        env:
+          CHIMERA_INTERNET_TESTS: '1' # the real list of ad services
         run: tools/ci/check.sh test setup
       - name: Native network ownership and gateway policy
         run: tools/ci/native-linux.sh

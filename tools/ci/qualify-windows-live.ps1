@@ -216,6 +216,24 @@ try {
     $null = Invoke-App '/api/disconnect' @{}
     $null = Invoke-Server @('unblock')
     Check 'backup server: OFF gives the internet back' (Wait-Page6 $Own6 20) (Get-Page6)
+
+    # Two servers in a row: through the first one to the second.
+    Start-Sleep 12
+    $Status = Invoke-App '/api/settings' @{ backup = $false; second_server = 'Spare' }
+    Check 'two servers in a row: the choice is kept' ($Status.second_server -eq 'Spare')
+    $Status = Invoke-App '/api/connect' @{ config = $Config }
+    $Watch = [Diagnostics.Stopwatch]::StartNew(); $Page = ''
+    while ($Watch.Elapsed.TotalSeconds -lt 40 -and $Page -ne '198.51.101.10') { $Page = Get-Page }
+    Check 'two servers in a row: websites see the second' ($Page -eq '198.51.101.10') "'$Page' $([math]::Round($Watch.Elapsed.TotalSeconds, 1)) s after ON"
+    Check 'two servers in a row: the app says so' (Wait-Status { param($s) $s.connected -and $s.second_server -eq 'connected' -and $s.second_server_name -eq 'Spare' -and $s.kill_switch } 20)
+    $Watch = [Diagnostics.Stopwatch]::StartNew()
+    $Client = New-Object Net.WebClient; $Client.Proxy = $null
+    $Bytes = try { $Client.DownloadData("http://$Web/blob/20971520").Length } catch { "$_" }
+    Check 'two servers in a row: 20 MiB download is complete' ($Bytes -eq 20971520) "$Bytes bytes, $([math]::Round(20971520 * 8 / 1e6 / $Watch.Elapsed.TotalSeconds)) Mbit/s"
+    Check 'two servers in a row: keys are renewed with both' (Wait-Status { param($s) $s.continuous_pq -eq 'active' } 90)
+    $null = Invoke-App '/api/disconnect' @{}
+    $null = Invoke-App '/api/settings' @{ second_server = '' }
+    Check 'two servers in a row: OFF gives the internet back' (Wait-Page6 $Own6 20) (Get-Page6)
 }
 catch { $Failure = "$_ $($_.ScriptStackTrace)"; Check 'scenario completed' $false $Failure }
 finally {

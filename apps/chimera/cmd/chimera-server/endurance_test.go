@@ -21,7 +21,7 @@ func TestEnduranceEcho(t *testing.T) {
 		t.Fatal(e)
 	}
 	done := make(chan struct{})
-	go func() { serveEndurancePeerStats(l, onlyLoopback, &enduranceProbeStats{}); close(done) }()
+	go func() { serveEndurancePeerStats(l, onlyLoopback, &enduranceProbeStats{}, nil); close(done) }()
 	defer func() { l.Close(); <-done }()
 	for _, n := range []string{strings.Repeat("a", 32), strings.Repeat("z", 32)} {
 		c, e := net.Dial("tcp4", l.Addr().String())
@@ -51,7 +51,7 @@ func TestEnduranceSlowPeerDoesNotBlockNextProbe(t *testing.T) {
 	}
 	stats := &enduranceProbeStats{}
 	done := make(chan struct{})
-	go func() { serveEndurancePeerStats(l, onlyLoopback, stats); close(done) }()
+	go func() { serveEndurancePeerStats(l, onlyLoopback, stats, nil); close(done) }()
 	defer func() { l.Close(); <-done }()
 	slow, e := net.Dial("tcp4", l.Addr().String())
 	if e != nil {
@@ -89,7 +89,7 @@ func TestEnduranceListenerFailureReported(t *testing.T) {
 	if err = l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	err = serveEndurancePeerStats(l, onlyLoopback, &enduranceProbeStats{})
+	err = serveEndurancePeerStats(l, onlyLoopback, &enduranceProbeStats{}, nil)
 	if !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("listener exit not reported: %v", err)
 	}

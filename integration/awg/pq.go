@@ -123,7 +123,7 @@ func publicFromPrivate(private string) (pq.Key, error) {
 type pqSession struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
-	conn   *net.UDPConn
+	conn   net.Conn
 	client *pq.Client
 	server *pq.Server
 	peers  int
@@ -141,6 +141,7 @@ type pqPlan struct {
 	local   pq.Key
 	control netip.AddrPort
 	peers   []pqPeer
+	dial    func(netip.AddrPort) (net.Conn, error) // the client's way to the server; nil: the system's
 }
 
 func newPQPlan(cfg Config) (*pqPlan, error) {
@@ -215,7 +216,7 @@ func (p *pqPlan) start(dev *awgdevice.Device, store *pqStore, rings []pq.Keyring
 		s.wg.Add(2)
 		go func() {
 			defer s.wg.Done()
-			s.serve(p)
+			s.serve(p, conn)
 		}()
 		go func() {
 			defer s.wg.Done()
@@ -232,7 +233,13 @@ func (p *pqPlan) start(dev *awgdevice.Device, store *pqStore, rings []pq.Keyring
 		}()
 		return s, nil
 	}
-	conn, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(p.control))
+	dial := p.dial
+	if dial == nil {
+		dial = func(to netip.AddrPort) (net.Conn, error) {
+			return net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(to))
+		}
+	}
+	conn, err := dial(p.control)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("post-quantum exchange address %s: %w", p.control, err)
@@ -273,10 +280,10 @@ func (p *pqPlan) start(dev *awgdevice.Device, store *pqStore, rings []pq.Keyring
 
 // serve answers exchanges. The tunnel binds each inner source address to
 // exactly one peer, so the sender is the peer whose routes hold it.
-func (s *pqSession) serve(p *pqPlan) {
+func (s *pqSession) serve(p *pqPlan, conn *net.UDPConn) {
 	buf := make([]byte, pq.MaxMessageSize+1)
 	for {
-		n, from, err := s.conn.ReadFromUDPAddrPort(buf)
+		n, from, err := conn.ReadFromUDPAddrPort(buf)
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return
@@ -299,7 +306,7 @@ func (s *pqSession) serve(p *pqPlan) {
 		}
 		reply, err := s.server.Handle(remote, buf[:n])
 		if err == nil && reply != nil {
-			_, _ = s.conn.WriteToUDPAddrPort(reply, from)
+			_, _ = conn.WriteToUDPAddrPort(reply, from)
 		}
 	}
 }

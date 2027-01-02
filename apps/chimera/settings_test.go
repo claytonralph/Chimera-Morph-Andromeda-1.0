@@ -26,7 +26,7 @@ func TestSettingsKeepWhatWasChosen(t *testing.T) {
 	a.setHiding = func(mode string) error { hiding = append(hiding, mode); return nil }
 	a.autostartState = func() bool { return auto }
 	a.autostartSet = func(on bool) error { auto = on; return nil }
-	if w := settingsRequest(a, http.MethodGet, ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"hiding":"off","auto_connect":false,"backup":false,"autostart":false}` {
+	if w := settingsRequest(a, http.MethodGet, ""); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"hiding":"off","auto_connect":false,"backup":false,"block_ads":false,"second_server":"","autostart":false}` {
 		t.Fatal("defaults", w.Code, w.Body.String())
 	}
 	for _, body := range []string{`{"hiding":"strong"}`, `{"auto_connect":true}`, `{"autostart":true}`} {
@@ -34,7 +34,7 @@ func TestSettingsKeepWhatWasChosen(t *testing.T) {
 			t.Fatal(body, w.Code, w.Body.String())
 		}
 	}
-	if w := settingsRequest(a, http.MethodGet, ""); strings.TrimSpace(w.Body.String()) != `{"hiding":"strong","auto_connect":true,"backup":false,"autostart":true}` {
+	if w := settingsRequest(a, http.MethodGet, ""); strings.TrimSpace(w.Body.String()) != `{"hiding":"strong","auto_connect":true,"backup":false,"block_ads":false,"second_server":"","autostart":true}` {
 		t.Fatal("a change touched another setting", w.Body.String())
 	}
 	if len(hiding) != 1 || hiding[0] != "strong" || !auto {

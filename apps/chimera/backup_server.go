@@ -220,7 +220,8 @@ func (a *appServer) runBackup(ctx context.Context, req connectionRequest) {
 		if healthy {
 			moves, o.patience = 0, backupPatience
 		}
-		if reason == "" || !a.loadSettings().Backup {
+		// Two servers in a row are never exchanged for one.
+		if reason == "" || s.SecondServer != "" || !a.loadSettings().Backup {
 			continue
 		}
 		servers, skipped := backupFor(req, a.savedServers())

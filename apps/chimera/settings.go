@@ -22,12 +22,17 @@ type appSettings struct {
 	// Backup lets Chimera move to another saved server when the chosen one
 	// stops answering.
 	Backup bool `json:"backup"`
+	// BlockAds asks the server to block ads and trackers for this device.
+	BlockAds bool `json:"block_ads"`
+	// SecondServer is the saved server that the selected one leads to; empty:
+	// one server only.
+	SecondServer string `json:"second_server"`
 }
 
 const settingsMaxBytes = 4096
 
 func (s appSettings) valid() bool {
-	return s.Hiding == "off" || s.Hiding == "light" || s.Hiding == "strong"
+	return len(s.SecondServer) <= 320 && (s.Hiding == "off" || s.Hiding == "light" || s.Hiding == "strong")
 }
 
 func (a *appServer) settingsPath() string {
@@ -134,13 +139,15 @@ func (a *appServer) settings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if view.Hiding != was.Hiding {
+	if view.Hiding != was.Hiding || view.BlockAds != was.BlockAds {
 		a.applySettings(view.appSettings)
 	}
 	writeJSON(w, view)
 }
 
 func (a *appServer) applySettings(s appSettings) {
+	a.blockAds.Store(s.BlockAds)
+	a.blocking.changed()
 	if a.setHiding == nil {
 		return
 	}

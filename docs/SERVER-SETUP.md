@@ -168,6 +168,34 @@ sudo bash chimera-setup.sh show-client laptop
 ```
 
 
+To see the devices of a server, or to remove one:
+
+```sh
+sudo bash chimera-setup.sh list-clients
+sudo bash chimera-setup.sh remove-client NAME
+```
+
+A removed device can no longer connect, and the others are interrupted for a few
+seconds. The app does the same under **Servers > Set up a new server, or manage
+its devices > Show its devices**.
+
+## Ads and trackers
+
+Each device decides for itself, with the switch **Block ads and trackers** in
+its settings. The server then answers that device's questions for the names of
+known ad and tracking services with "no such name". It fetches the
+[StevenBlack list](https://github.com/StevenBlack/hosts) from GitHub once a day,
+and only if a device wants it, and keeps a copy in `/var/lib/chimera/blocklist`.
+Nothing is written down about who asked for what.
+
+## Two servers in a row
+
+Set up Chimera on two servers, best from two different companies, and save both
+in the app. Select the one to go through first, and choose the other under
+**Settings > Two servers in a row**. The servers need no settings for it and do
+not know of each other. The second server needs an IPv4 address, and the first
+one's provider must let UDP out.
+
 ## Next to Docker, Amnezia, a website or a firewall
 
 A fresh VPS is the simplest, but Chimera can share one:

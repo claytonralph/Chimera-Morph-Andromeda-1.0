@@ -30,6 +30,7 @@ type autopilotProbe struct {
 	target   netip.Addr
 	inFlight atomic.Int32
 	closed   atomic.Bool
+	via      *tunnelInTunnel // with a second server: the way to the first
 
 	mu   sync.Mutex
 	done []autopilotProbeResult
@@ -62,6 +63,10 @@ func (p *autopilotProbe) results() []autopilotProbeResult {
 
 func (p *autopilotProbe) send() {
 	if p == nil || !p.target.Is4() || p.closed.Load() {
+		return
+	}
+	if p.via != nil {
+		p.via.ping(p.finish)
 		return
 	}
 	if procIcmpCreate.Find() != nil || p.inFlight.Add(1) > autopilotProbesInFlight {

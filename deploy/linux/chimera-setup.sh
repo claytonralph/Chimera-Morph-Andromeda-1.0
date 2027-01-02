@@ -6,6 +6,9 @@
 #   sudo bash chimera-setup.sh                 install, start, print the first client profile
 #   sudo bash chimera-setup.sh add-client NAME add another device and print its profile
 #   sudo bash chimera-setup.sh show-client NAME print a saved client profile again
+#   sudo bash chimera-setup.sh list-clients    the devices and their tunnel addresses
+#   sudo bash chimera-setup.sh remove-client NAME  lock a device out for good, for
+#                                              example a lost phone
 #   sudo bash chimera-setup.sh add-address IP  tell the apps about another public IPv4
 #                                              address of this server, to hop to
 #   sudo bash chimera-setup.sh status          service, firewall and client summary
@@ -1058,6 +1061,75 @@ cmd_add_client() {
   print_client "$name"
 }
 
+# client_address NAME: the device's tunnel address, from its saved profile.
+client_address() { sed -n "s#^Address = \($SUBNET_PREFIX\.[0-9]*\)/.*#\1#p" "$CLIENT_DIR/$1.conf" | head -n 1; }
+
+# list-clients: one line for each device: NAME ADDRESS
+cmd_list_clients() {
+  need_root "$@"
+  [[ -f "$SETUP_ENV" ]] || die "Chimera is not installed by this script here"
+  local f name
+  for f in "$CLIENT_DIR"/*.conf; do
+    [[ -e "$f" ]] || continue
+    name="$(basename "$f" .conf)"
+    say "$name $(client_address "$name")"
+  done
+}
+
+# remove-client: takes the device's key and its Autopilot certificate off the
+# server. The device cannot connect again, over any transport.
+cmd_remove_client() {
+  need_root "$@"
+  local name="${1:-}" addr next pin="" count
+  valid_name "$name" || die "usage: $0 remove-client NAME"
+  load_setup
+  [[ -f "$CLIENT_DIR/$name.conf" ]] || die "no client named $name"
+  addr="$(client_address "$name")"
+  [[ -n "$addr" ]] || die "the saved profile of $name has no tunnel address"
+  grep -qE "^AllowedIPs = ${addr//./\\.}/32(,|\$)" "$SERVER_CONF" || die "the server does not know the address of $name"
+  count="$(grep -c '^\[Peer\]' "$SERVER_CONF")"
+  (( count > 1 )) || die "$name is the only device. Add another one first, or use uninstall"
+  next="$CONFIG_DIR/server.conf.next"
+  rm -f "$next"
+  # A [Peer] section goes on to the next one or to the end.
+  (umask 077; awk -v want="AllowedIPs = $addr/32" '
+    function flush() { if (!drop) printf "%s", part; part = ""; drop = 0 }
+    /^\[/ { flush() }
+    { part = part $0 "\n"; if ($0 == want || index($0, want ",") == 1) drop = 1 }
+    END { flush() }' "$SERVER_CONF" > "$next")
+  [[ "$(grep -c '^\[Peer\]' "$next")" == $((count - 1)) ]] || { rm -f "$next"; die "the device could not be taken out of the configuration; nothing was changed"; }
+  if (( AUTOPILOT )) && [[ -f "$AUTOPILOT_DIR/pins" ]]; then
+    pin="$(sed -n 's/^AutopilotCert = //p' "$CLIENT_DIR/$name.conf" | base64 -d 2>/dev/null | sha256sum | cut -c1-64)"
+    if ! grep -qx "$pin" "$AUTOPILOT_DIR/pins"; then
+      rm -f "$next"
+      die "the certificate of $name was not found; nothing was changed"
+    fi
+    cp -p "$AUTOPILOT_DIR/pins" "$AUTOPILOT_DIR/pins.previous"
+    (umask 077; grep -vx "$pin" "$AUTOPILOT_DIR/pins.previous" > "$AUTOPILOT_DIR/pins.next") || true
+    mv "$AUTOPILOT_DIR/pins.next" "$AUTOPILOT_DIR/pins"
+    with_autopilot_block "$BIN" "$next"
+  fi
+  "$BIN" --config "$next" --check >/dev/null || {
+    rm -f "$next"
+    [[ -z "$pin" ]] || mv "$AUTOPILOT_DIR/pins.previous" "$AUTOPILOT_DIR/pins"
+    die "the new configuration failed its check; nothing was changed"
+  }
+  cp -p "$SERVER_CONF" "$SERVER_CONF.previous"
+  mv "$next" "$SERVER_CONF"
+  if [[ -z "$ROOT" ]] && "$SYSTEMCTL" is-active --quiet chimera-server.service; then
+    step "Restarting the service to lock $name out (other devices reconnect within seconds)"
+    if ! "$SYSTEMCTL" restart chimera-server.service; then
+      mv "$SERVER_CONF.previous" "$SERVER_CONF"
+      [[ -z "$pin" ]] || mv "$AUTOPILOT_DIR/pins.previous" "$AUTOPILOT_DIR/pins"
+      "$SYSTEMCTL" restart chimera-server.service || true
+      die "restart failed; the previous configuration was restored and $name can still connect"
+    fi
+  fi
+  # The earlier files would let the device back in.
+  rm -f "$CLIENT_DIR/$name.conf" "$SERVER_CONF.previous" "$AUTOPILOT_DIR/pins.previous"
+  say "Removed $name. It cannot connect any more."
+}
+
 # add-address: another public IPv4 address of this server. The service already
 # listens on every address; only the device profiles have to name it.
 cmd_add_address() {
@@ -1484,9 +1556,11 @@ cmd_uninstall() {
 
 case "${1:-install}" in
   install) shift || true; cmd_install "$@";;
-  -h|--help|help) sed -n '3,39p' "$0" | sed 's/^# \{0,1\}//';;
+  -h|--help|help) sed -n '3,42p' "$0" | sed 's/^# \{0,1\}//';;
   --*) cmd_install "$@";;
   add-client) shift; cmd_add_client "$@";;
+  list-clients) shift; cmd_list_clients "$@";;
+  remove-client) shift; cmd_remove_client "$@";;
   add-address) shift; cmd_add_address "$@";;
   show-client) shift; cmd_show_client "$@";;
   status) shift; cmd_status "$@";;
@@ -1496,5 +1570,5 @@ case "${1:-install}" in
   enable-disguise) shift; cmd_enable_disguise "$@";;
   enable-obfuscation) shift; cmd_enable_obfuscation "$@";;
   uninstall) shift; cmd_uninstall "$@";;
-  *) die "unknown command $1 (install, add-client, add-address, show-client, status, check, update, enable-ipv6, enable-disguise, enable-obfuscation, uninstall)";;
+  *) die "unknown command $1 (install, add-client, list-clients, remove-client, add-address, show-client, status, check, update, enable-ipv6, enable-disguise, enable-obfuscation, uninstall)";;
 esac

@@ -37,7 +37,14 @@ type Request struct {
 	Key         string `json:"key"`
 	Device      string `json:"device"`
 	Fingerprint string `json:"fingerprint"`
+	// Action: empty sets up the server or this device on it; see the others.
+	Action string `json:"action"`
 }
+
+const (
+	ActionDevices = "devices" // list them
+	ActionRemove  = "remove"  // lock Device out, and list the others
+)
 
 // Options are the app's side of it.
 type Options struct {
@@ -52,7 +59,16 @@ type Options struct {
 // Result is the new device's profile.
 type Result struct {
 	Name    string `json:"name"`
-	Profile string `json:"profile"`
+	Profile string `json:"profile,omitempty"`
+	// Devices of the server, when asked for them.
+	Devices []Device `json:"devices,omitempty"`
+}
+
+// Device is one that may connect. Own is set by the app.
+type Device struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	Own     bool   `json:"own,omitempty"`
 }
 
 // UnknownHostError carries the host key of a server nobody confirmed yet.
@@ -85,7 +101,9 @@ func (r *Request) Validate() error {
 		return errors.New("the SSH port must be between 1 and 65535")
 	case !userName.MatchString(r.User):
 		return errors.New("the user name contains unexpected characters")
-	case !deviceName.MatchString(r.Device):
+	case r.Action != "" && r.Action != ActionDevices && r.Action != ActionRemove:
+		return errors.New("unknown action")
+	case r.Action != ActionDevices && !deviceName.MatchString(r.Device):
 		return errors.New("the device name may contain letters, digits, - and _ only")
 	case r.Password == "" && strings.TrimSpace(r.Key) == "":
 		return errors.New("enter the server's password, or a private key")
@@ -120,6 +138,8 @@ type server struct {
 	root   bool   // no sudo needed
 	free   bool   // sudo asks for no password
 	sudo   string // password for sudo
+	have   string // what "chimera-server version" says, or none
+	arch   string
 }
 
 func dial(ctx context.Context, r Request) (*server, error) {
@@ -231,73 +251,133 @@ func lastLine(texts ...string) string {
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// Run sets the server up. The steps are the ones of the setup guide.
-func Run(ctx context.Context, r Request, o Options) (Result, error) {
+// open connects, and finds out what is there.
+func open(ctx context.Context, r Request, o Options) (*server, error) {
 	if err := r.Validate(); err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	if !versionNum.MatchString(o.Version) {
-		return Result{}, errors.New("this build has no release version, so there is no server package for it")
+		return nil, errors.New("this build has no release version, so there is no server package for it")
 	}
-	say := func(format string, args ...any) {
-		if o.Say != nil {
-			o.Say(fmt.Sprintf(format, args...))
-		}
-	}
-	say("Connecting to %s…", r.Host)
+	o.say("Connecting to %s…", r.Host)
 	s, err := dial(ctx, r)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
-	defer s.client.Close()
-	stopped := context.AfterFunc(ctx, func() { s.client.Close() })
-	defer stopped()
+	ok := false
+	defer func() {
+		if !ok {
+			s.client.Close()
+		}
+	}()
 
 	who, err := s.run(ctx, "id -u; uname -s; uname -m", false, nil)
 	facts := strings.Fields(who)
 	if err != nil || len(facts) < 3 {
-		return Result{}, errors.New("the server did not answer a simple command")
+		return nil, errors.New("the server did not answer a simple command")
 	}
 	if facts[1] != "Linux" {
-		return Result{}, fmt.Errorf("the server runs %s; Chimera needs Linux", facts[1])
+		return nil, fmt.Errorf("the server runs %s; Chimera needs Linux", facts[1])
 	}
 	arch := map[string]string{"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[facts[2]]
 	if arch == "" {
-		return Result{}, fmt.Errorf("Chimera does not run on this processor: %s", facts[2])
+		return nil, fmt.Errorf("Chimera does not run on this processor: %s", facts[2])
 	}
 	s.root, s.sudo = facts[0] == "0", r.Password
 	if !s.root {
 		_, err := s.run(ctx, "sudo -n true", false, nil)
 		s.free = err == nil
 		if _, err := s.run(ctx, "true", true, nil); err != nil {
-			return Result{}, fmt.Errorf("the user %s may not become administrator (sudo) with this password; use root", r.User)
+			return nil, fmt.Errorf("the user %s may not become administrator (sudo) with this password; use root", r.User)
 		}
 	}
 
 	have, err := s.run(ctx, `if [ -x /usr/local/sbin/chimera-server ] && [ -f /etc/chimera/setup.env ]; then /usr/local/sbin/chimera-server version; else echo none; fi`, true, nil)
 	if err != nil {
-		return Result{}, fmt.Errorf("the server could not be examined: %w", err)
+		return nil, fmt.Errorf("the server could not be examined: %w", err)
 	}
-	installed := strings.TrimSpace(have) != "none"
+	s.have, s.arch, ok = strings.TrimSpace(have), arch, true
+	return s, nil
+}
 
+func (o Options) say(format string, args ...any) {
+	if o.Say != nil {
+		o.Say(fmt.Sprintf(format, args...))
+	}
+}
+
+// unpacked gives f the command that runs the setup script of this version on
+// the server, and cleans up after it.
+func (s *server) unpacked(ctx context.Context, o Options, f func(script string) error) error {
 	suffix := make([]byte, 8)
 	if _, err := rand.Read(suffix); err != nil {
-		return Result{}, err
+		return err
 	}
 	dir := "/root/.chimera-setup-" + hex.EncodeToString(suffix)
-	name := fmt.Sprintf("chimera-server-%s-linux-%s", o.Version, arch)
+	name := fmt.Sprintf("chimera-server-%s-linux-%s", o.Version, s.arch)
 	defer func() {
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		_, _ = s.run(clean, "rm -rf -- "+dir, true, nil)
 	}()
-	if err := s.fetch(ctx, dir, name, o, say); err != nil {
+	if err := s.fetch(ctx, dir, name, o, o.say); err != nil {
+		return err
+	}
+	return f("cd " + dir + "/" + name + " && bash chimera-setup.sh ")
+}
+
+// Run sets the server up. The steps are the ones of the setup guide.
+func Run(ctx context.Context, r Request, o Options) (result Result, err error) {
+	if err := r.Validate(); err != nil {
 		return Result{}, err
 	}
-	script := "cd " + dir + "/" + name + " && bash chimera-setup.sh "
+	s, err := open(ctx, r, o)
+	if err != nil {
+		return Result{}, err
+	}
+	defer s.client.Close()
+	stopped := context.AfterFunc(ctx, func() { s.client.Close() })
+	defer stopped()
+	err = s.unpacked(ctx, o, func(script string) error {
+		if r.Action != "" {
+			result, err = s.manage(ctx, r, o, script)
+		} else {
+			result, err = s.enrol(ctx, r, o, script)
+		}
+		return err
+	})
+	return result, err
+}
 
+// manage lists the server's devices, after removing one if asked to.
+func (s *server) manage(ctx context.Context, r Request, o Options, script string) (Result, error) {
+	if s.have == "none" {
+		return Result{}, errors.New("Chimera is not installed on this server")
+	}
+	if r.Action == ActionRemove {
+		o.say("Removing %s…", r.Device)
+		if _, err := s.run(ctx, script+"remove-client "+r.Device, true, nil); err != nil {
+			return Result{}, fmt.Errorf("the device could not be removed: %w", err)
+		}
+		o.say("%s is locked out.", r.Device)
+	}
+	out, err := s.run(ctx, script+"list-clients", true, nil)
+	if err != nil {
+		return Result{}, fmt.Errorf("the devices could not be read: %w", err)
+	}
+	devices := []Device{}
+	for line := range strings.Lines(out) {
+		if f := strings.Fields(line); len(f) == 2 && deviceName.MatchString(f[0]) && net.ParseIP(f[1]) != nil {
+			devices = append(devices, Device{Name: f[0], Address: f[1]})
+		}
+	}
+	return Result{Name: r.Host, Devices: devices}, nil
+}
+
+func (s *server) enrol(ctx context.Context, r Request, o Options, script string) (Result, error) {
+	say, have, installed := o.say, s.have, s.have != "none"
 	if installed {
-		if v := strings.TrimSpace(have); !strings.HasSuffix(v, " "+o.Version) {
+		if v := have; !strings.HasSuffix(v, " "+o.Version) {
 			say("Updating %s to %s…", v, o.Version)
 			if _, err := s.run(ctx, script+"update", true, nil); err != nil {
 				return Result{}, fmt.Errorf("the update failed: %w", err)

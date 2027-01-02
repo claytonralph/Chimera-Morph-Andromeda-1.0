@@ -30,7 +30,11 @@ type applicationStatus struct {
 	BlockedByEarlierSession bool                 `json:"blocked_by_earlier_session"`
 	Readiness               applicationReadiness `json:"readiness"`
 	// Backup is set while Chimera moves to or uses a backup server.
-	Backup           *backupView              `json:"backup,omitempty"`
+	Backup *backupView `json:"backup,omitempty"`
+	// SecondServerName: with two servers in a row, the one the internet sees.
+	SecondServerName string `json:"second_server_name,omitempty"`
+	// Blocking of ads and trackers by the server, for this device.
+	Blocking         *blockingView            `json:"blocking,omitempty"`
 	Health           *h.Snapshot              `json:"health,omitempty"`
 	ProcessResources *processresources.Report `json:"process_resources,omitempty"`
 }

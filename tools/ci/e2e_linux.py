@@ -371,6 +371,27 @@ def traffic(lab, label):
     check(f'{label}: 20 MiB download is complete', r and int(r[0]) == BLOB, f'{BLOB * 8 / 1e6 / max(float(r[1]), .01):.0f} Mbit/s' if r else 'failed')
 
 
+def blocking_and_speed(lab):
+    """Ads and trackers, blocked by the server for this device; the speed test."""
+    def address(name):
+        return run(*lab.inside('cli', sys.executable, '-c', f'import socket; print(socket.gethostbyname("{name}"))'), ok=False).stdout.strip()
+
+    (lab.work / 'blocklist').write_text('\n'.join(['0.0.0.0 ads.example.test'] + [f'0.0.0.0 filler{n}.example.org' for n in range(1500)]))
+    run(*lab.inside('srv', 'cp', str(lab.work / 'blocklist'), '/var/lib/chimera/blocklist'))
+    check('ads: not blocked before', address('ads.example.test'))
+    lab.api('/api/settings', {'block_ads': True})
+    on = wait(lambda: (lambda b: b if b.get('state') == 'on' else None)(lab.status().get('blocking') or {}), 20)
+    check('ads: the server blocks for this device', on and on['names'] > 1500, on or lab.status().get('blocking'))
+    check('ads: an address on the list is not found', not address('ads.example.test') and not address('x.ads.example.test'), address('ads.example.test'))
+    check('ads: other addresses are', address('shop.example.test'))
+    lab.api('/api/settings', {'block_ads': False})
+    check('ads: switched off again', wait(lambda: address('ads.example.test'), 10), lab.status().get('blocking'))
+
+    lab.api('/api/speed', {})
+    result = wait(lambda: (lambda r: r if not r.get('running') else None)(lab.api('/api/speed')[1]), 60, .5) or {}
+    check('speed test', result.get('ping', 0) >= 1 and result.get('download', 0) > 1 and result.get('upload', 0) > 1 and not result.get('error'), result)
+
+
 def scenario(lab):
     lab.network()
     before = wait(lab.fetch, 15)
@@ -423,6 +444,8 @@ def scenario(lab):
     check('while hiding: a steady stream is delayed by less than 50 ms and loses nothing', len(took) >= 100 and took[len(took) // 2] < 50, f'{len(took)} answers, median {took[len(took) // 2] if took else 0:.0f} ms, slowest {took[-1] if took else 0:.0f} ms')
     if not os.environ.get('CHIMERA_E2E_KEEP_HIDING'):
         hiding('off', False)
+
+    blocking_and_speed(lab)
 
     # Repeated ON/OFF: every admission must confirm its protection.
     refused = []

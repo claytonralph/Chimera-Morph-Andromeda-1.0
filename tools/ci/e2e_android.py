@@ -404,6 +404,21 @@ def scenario(p, package, part):
     p.api('/api/disconnect', {})
     check('OFF after changing servers', wait(lambda: p.at(HOME), 15), p.fetch())
 
+    # Two servers in a row.
+    p.api('/api/settings', {'second_server': 'Spare'})
+    begin = time.monotonic()
+    code, body = p.on()
+    check('two servers in a row: ON, websites see the second', code == 200 and wait(lambda: p.at(BACKUP), 40, .3), body if code != 200 else f'{time.monotonic() - begin:.1f} s')
+    since = time.time()
+    p.blob('two servers in a row')
+    check('two servers in a row: keys renewed with both', wait(lambda: p.status().get('continuous_pq') == 'active', 75, 1), {k: p.status().get(k) for k in ('continuous_pq', 'second_server', 'second_server_name')})
+    p.leaked('two servers in a row', since)
+    past = [l for l in p.pcap.read_text(errors='replace').splitlines() if re.match(r'\d+\.\d+ ', l) and float(l.split()[0]) >= since and f'> {BACKUP}.' in l]
+    check('two servers in a row: nothing goes to the second server directly', not past, past[:2])
+    p.api('/api/disconnect', {})
+    p.api('/api/settings', {'second_server': ''})
+    check('OFF after two servers in a row', wait(lambda: p.at(HOME), 15), p.fetch())
+
     # QR codes: from the page's picture, through the reader of the app, back.
     for config in (p.profile, p.spare):
         code, body = p.api('/api/qr', {'config': config})

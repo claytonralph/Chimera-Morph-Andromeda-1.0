@@ -56,7 +56,7 @@ class Lab(e.Lab):
         run(*inside, 'nft', '-f', str(root / 'etc/chimera/firewall.nft'))
         run(*inside, 'bash', str(root / 'etc/chimera/firewall.sh'), 'up')
         # Its own mounts: both servers keep state under /run.
-        script = f'mount --make-rprivate /; mount -t tmpfs tmpfs /run; exec {root}/usr/local/sbin/chimera-server --config {root}/etc/chimera/server.conf --interface chimera0 --gateway eth0'
+        script = f'mount --make-rprivate /; mount -t tmpfs tmpfs /run; at="$(readlink -m /etc/resolv.conf)"; mkdir -p "$(dirname "$at")"; touch "$at"; mount --bind {self.work}/srv.resolv.conf "$at"; exec {root}/usr/local/sbin/chimera-server --config {root}/etc/chimera/server.conf --interface chimera0 --gateway eth0 --endurance-probe'
         self.srv2 = self.spawn('backup-server', [*inside, 'unshare', '-m', 'bash', '-c', script])
         up = wait(lambda: 'inet 10.203.71.1' in run('ip', '-n', e.NS['srv2'], 'addr', ok=False).stdout, 20, .3)
         time.sleep(2)

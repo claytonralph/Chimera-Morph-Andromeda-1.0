@@ -575,6 +575,23 @@ def scenario(mac):
     mac.lab('start', 'srv')
     mac.rest()
 
+    # Two servers in a row.
+    mac.api('/api/settings', {'backup': False, 'second_server': 'Spare'})
+    direct = lambda: sum(n for k, n in list(mac.wire.seen.items()) if k.startswith('out') and f'> {BACKUP} ' in k)
+    before = direct()
+    begin = time.monotonic()
+    code, body = mac.on()
+    check('two servers in a row: ON, websites see the second', code == 200 and wait(lambda: mac.at(BACKUP), 30, .3), body if code != 200 else f'{time.monotonic() - begin:.1f} s')
+    check('two servers in a row: IPv6 websites too', wait(lambda: mac.at(BACKUP6, WEB6), 10), mac.fetch(host=WEB6))
+    since = time.time()
+    mac.blob('two servers in a row')
+    check('two servers in a row: keys renewed with both', wait(lambda: mac.status().get('continuous_pq') == 'active', 75), {k: mac.status().get(k) for k in ('continuous_pq', 'second_server', 'second_server_name')})
+    mac.leaked('two servers in a row', since)
+    check('two servers in a row: nothing goes to the second server directly', direct() == before, f'{direct() - before} packets')
+    mac.off('OFF after two servers in a row')
+    mac.api('/api/settings', {'second_server': ''})
+    mac.rest()
+
     # Start with the computer.
     code, body = mac.api('/api/settings', {'autostart': True, 'auto_connect': True, 'backup': False})
     check('start with the computer: on', code == 200 and body.get('autostart'), body)

@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -70,6 +71,8 @@ type appServer struct {
 	// Backup servers. blockHeld (lifecycleMu): the kill switch of a session
 	// that has ended is still up, on purpose. backupMu guards the watcher.
 	keepBlocked    func(bool)
+	joinServers    func(first, second string) string // two servers in a row
+	secondName     string                            // under lifecycleMu: of the session
 	networkPresent func() bool
 	blockHeld      bool
 	backupMu       sync.Mutex
@@ -77,6 +80,9 @@ type appServer struct {
 	backupState    *backupView
 	setupJob       serverSetupJob
 	auto           autoConnecting
+	blocking       *adBlocking
+	blockAds       atomic.Bool
+	speedTest      speedTest
 	autostartState func() bool // tests replace these two
 	autostartSet   func(bool) error
 }
@@ -248,7 +254,10 @@ func runApp(sig <-chan os.Signal, host hostOptions, ready func(string, *LogStore
 	mux.HandleFunc("/api/restore", app.authorized(app.restore))
 	mux.HandleFunc("/api/keygen", app.authorized(app.keygen))
 	mux.HandleFunc("/api/quit", app.authorized(app.quit))
+	mux.HandleFunc("/api/speed", app.authorized(app.speed))
+	mux.HandleFunc("/api/servers/distance", app.authorized(app.distances))
 	mux.HandleFunc("/api/qr", app.authorized(app.qrCodes))
+	app.blocking = newAdBlocking()
 	app.applySettings(app.loadSettings())
 	if host.started != nil {
 		host.started(app)
@@ -267,6 +276,7 @@ func runApp(sig <-chan os.Signal, host hostOptions, ready func(string, *LogStore
 		launchURL := app.origin + "#" + app.token
 		retire = app.announceRunning(launchURL)
 		go app.connectAtStart(starting)
+		go app.keepBlocking(starting)
 		logs.Add("INFO", "Loopback-only control UI listening at "+app.origin)
 		ready(launchURL, logs)
 	}, func(err error) {
@@ -356,7 +366,11 @@ func (a *appServer) statusLocked() applicationStatus {
 	}
 	out := describeApplicationStatus(s, a.closing, a.diagnostics != nil && a.refreshDiagnostics != nil)
 	out.BlockedByEarlierSession = a.blockedByEarlier && !s.Active
+	if out.SecondServer != "" {
+		out.SecondServerName = a.secondName
+	}
 	out.Backup = a.backupNow()
+	out.Blocking = a.blocking.now()
 	if a.blockHeld && !s.Active && !a.closing && s.ConnectionState == "disconnected" {
 		// Between two tries: still on, and OFF has something to end.
 		out.Active, out.ConnectionState = true, "switching_server"
@@ -460,14 +474,22 @@ func (a *appServer) connectLocked(ctx context.Context, req connectionRequest) li
 	if record && a.endurance == nil {
 		return lifecycleError(http.StatusServiceUnavailable, "endurance recording unavailable")
 	}
-	if err := a.connectManagedContext(ctx, config, iface); err != nil {
+	config, inside, second, err := a.withSecondServer(config)
+	if err == nil {
+		err = a.connectManagedContext(ctx, config, iface)
+	}
+	if err != nil {
 		if a.logs != nil {
 			a.logs.Add("ERROR", err.Error())
 		}
 		return lifecycleError(http.StatusBadRequest, err.Error())
 	}
+	a.secondName = second
+	if second != "" && a.endurance != nil {
+		a.endurance.setTarget(enduranceTargetFor(inside))
+	}
 	if record {
-		if err := a.endurance.start(enduranceProbes(config)); err != nil {
+		if err := a.endurance.start(enduranceProbes(inside)); err != nil {
 			if a.logs != nil {
 				a.logs.Add("ERROR", "Endurance recording could not start; disconnecting")
 			}

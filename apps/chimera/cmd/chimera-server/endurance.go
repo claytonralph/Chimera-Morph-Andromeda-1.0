@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"chimera.dev/chimeraapp/internal/deviceservice"
 	profilecompat "chimera.dev/chimeraapp/offline/profileimport"
 	coreprofile "chimera.dev/configengine/profile"
 	"encoding/base64"
@@ -65,7 +66,7 @@ func setupEndurance(path string) error {
 
 // enduranceProbePort is where the server answers the app's 24-hour
 // endurance probe, on its own tunnel address.
-const enduranceProbePort = 18444
+const enduranceProbePort = deviceservice.Port
 
 func listenEndurance(addr netip.Addr) (net.Listener, error) {
 	return net.Listen("tcp4", netip.AddrPortFrom(addr, enduranceProbePort).String())
@@ -91,7 +92,7 @@ type enduranceProbeStats struct {
 	accepted, succeeded, failed, rejected atomic.Uint64
 }
 
-func serveEndurancePeerStats(l net.Listener, allowed func(netip.Addr) bool, stats *enduranceProbeStats) error {
+func serveEndurancePeerStats(l net.Listener, allowed func(netip.Addr) bool, stats *enduranceProbeStats, service *deviceService) error {
 	slots := make(chan struct{}, 8)
 	var workers sync.WaitGroup
 	var mu sync.Mutex
@@ -151,6 +152,10 @@ func serveEndurancePeerStats(l net.Listener, allowed func(netip.Addr) bool, stat
 			b := make([]byte, 32)
 			if _, err := io.ReadFull(c, b); err != nil {
 				stats.failed.Add(1)
+				return
+			}
+			if service.serve(c, from.Addr().Unmap(), string(b)) {
+				stats.succeeded.Add(1)
 				return
 			}
 			if _, err := hex.DecodeString(string(b)); err != nil {

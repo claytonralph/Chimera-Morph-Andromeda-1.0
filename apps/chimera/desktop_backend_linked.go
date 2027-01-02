@@ -27,6 +27,7 @@ func configureDesktopBackend(app *appServer, logf func(string, string)) error {
 	managed := awgadapter.NewApplicationManager(manager)
 	app.manager, app.backendDone = managed, managed.Wait
 	app.setHiding = managed.SetHiding
+	app.joinServers = awgadapter.WithSecondServer
 	app.networkPresent = awgadapter.NetworkPresent
 	if awgadapter.CanKeepBlocked() {
 		app.keepBlocked = managed.KeepBlocked

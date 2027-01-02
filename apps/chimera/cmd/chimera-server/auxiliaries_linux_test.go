@@ -44,7 +44,7 @@ func TestServerAuxiliaryOwnsAdmittedConnections(t *testing.T) {
 	var stats enduranceProbeStats
 	if err := owner.start(ctx, cancel, func(context.Context) {}, socket,
 		func() (net.Listener, error) { return l, nil },
-		func(l net.Listener) error { return serveEndurancePeerStats(l, onlyLoopback, &stats) },
+		func(l net.Listener) error { return serveEndurancePeerStats(l, onlyLoopback, &stats, nil) },
 		func() {}); err != nil {
 		t.Fatal(err)
 	}

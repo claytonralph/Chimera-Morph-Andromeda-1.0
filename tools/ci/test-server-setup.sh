@@ -149,6 +149,24 @@ grep -qx 'ChimeraAutopilot = on' "$root/etc/chimera/clients/laptop.conf" || fail
 [[ $(grep -c '^ChimeraAutopilot' "$root/etc/chimera/server.conf") == 1 ]] || fail "Autopilot block duplicated"
 setup --binary "$scratch/chimera-server" >/dev/null 2>&1 && fail "second install accepted"
 
+# A lost device: its key and its certificate go, the other's stay.
+[[ "$(setup list-clients)" == $'client1 10.203.71.2\nlaptop 10.203.71.3' ]] || fail "list-clients: $(setup list-clients)"
+lost_pin="$(sed -n 's/^AutopilotCert = //p' "$root/etc/chimera/clients/laptop.conf" | base64 -d | sha256sum | cut -c1-64)"
+kept_pin="$(sed -n 's/^AutopilotCert = //p' "$c1" | base64 -d | sha256sum | cut -c1-64)"
+grep -q "$lost_pin" "$srv" || fail "the certificate of the device was not there to begin with"
+cp "$srv" "$scratch/before"
+setup remove-client nobody >/dev/null 2>&1 && fail "removed a device that does not exist"
+cmp -s "$srv" "$scratch/before" || fail "a refused removal changed the configuration"
+setup remove-client laptop > /dev/null || fail "remove-client"
+[[ "$(setup list-clients)" == 'client1 10.203.71.2' ]] || fail "the removed device is still listed"
+grep -rqF -e "$lost_pin" -e "$psk2" "$root/etc/chimera" && fail "something that lets the removed device in was left"
+if ! grep -q "$kept_pin" "$srv" || ! grep -qx "PresharedKey = $psk1" "$srv"; then fail "the other device was removed too"; fi
+check_ipv6
+"$scratch/chimera-server" --config "$srv" --check >/dev/null || fail "config check after remove-client"
+setup remove-client client1 >/dev/null 2>&1 && fail "removed the only device"
+setup add-client laptop > /dev/null || fail "add-client after remove-client"
+check_ipv6
+
 setup uninstall >/dev/null
 [[ ! -e "$root/usr/local/sbin/chimera-server" && ! -e "$root/etc/systemd/system/chimera-server.service" ]] || fail "uninstall left files"
 [[ -f "$c1" ]] || fail "uninstall without --purge removed keys"

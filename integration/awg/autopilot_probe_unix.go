@@ -22,6 +22,8 @@ type autopilotProbe struct {
 	ping   bool // the system numbers the requests, see openPing
 	seq    uint16
 
+	via *tunnelInTunnel // with a second server: the way to the first
+
 	mu      sync.Mutex
 	pending map[uint16]time.Time
 	done    []autopilotProbeResult
@@ -70,6 +72,10 @@ func (p *autopilotProbe) finish(r autopilotProbeResult) {
 // send fires one probe and never blocks the Autopilot loop.
 func (p *autopilotProbe) send() {
 	if p == nil || !p.target.Is4() {
+		return
+	}
+	if p.via != nil {
+		p.via.ping(p.finish)
 		return
 	}
 	p.once.Do(p.open)

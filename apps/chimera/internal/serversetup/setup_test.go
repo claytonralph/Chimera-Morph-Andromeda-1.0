@@ -263,3 +263,33 @@ func TestRequestRejectsWhatCouldReachAShell(t *testing.T) {
 		t.Error("a strange version was accepted")
 	}
 }
+
+func TestDevicesAreListedAndRemoved(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "chimera-server-1.2.3-linux-amd64.tar.gz"), make([]byte, 10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := startFake(t, func(c string, in []byte) (string, int) {
+		if strings.Contains(c, "list-clients") {
+			return "laptop 10.203.71.2\nphone 10.203.71.3\n$(reboot) 10.203.71.4\nsomething else entirely\n", 0
+		}
+		return linux("0", "Chimera server 1.0.5")(c, in)
+	})
+	r, o := f.request(t), Options{Version: "1.2.3", PackageDir: dir}
+	r.Action, r.Device = ActionDevices, ""
+	got, err := Run(t.Context(), r, o)
+	if err != nil || len(got.Devices) != 2 || got.Devices[1] != (Device{Name: "phone", Address: "10.203.71.3"}) || got.Profile != "" {
+		t.Fatal(got, err)
+	}
+	if all := f.all(); strings.Contains(all, "remove-client") || strings.Contains(all, "add-client") || strings.Contains(all, "sh update") {
+		t.Fatal("looking at the devices changed the server")
+	}
+	r.Action, r.Device = ActionRemove, "phone"
+	if _, err := Run(t.Context(), r, o); err != nil || !strings.Contains(f.all(), "remove-client phone") {
+		t.Fatal(err)
+	}
+	r.Device = ""
+	if r.Validate() == nil {
+		t.Fatal("accepted a removal without a name")
+	}
+}

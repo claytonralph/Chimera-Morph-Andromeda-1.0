@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -40,12 +41,13 @@ type Manager struct {
 	endpointMu            sync.Mutex
 	carrierEndpointOpen   bool
 	fullTunnel            bool
-	ipv6                  bool        // the full tunnel carries IPv6 too
-	vpnDNSConfigured      bool        // set only after the native full-tunnel owner succeeds
-	fullTunnelGuardLost   atomic.Bool // Windows kill switch failed re-verification
-	keepBlocked           atomic.Bool // between two servers: the kill switch outlives the session
-	tunLUID               uint64      // native Windows adapter LUID of the current tunnel (0 elsewhere)
-	pq                    *pqSession  // post-quantum key renewal of the current session
+	ipv6                  bool          // the full tunnel carries IPv6 too
+	vpnDNSConfigured      bool          // set only after the native full-tunnel owner succeeds
+	fullTunnelGuardLost   atomic.Bool   // Windows kill switch failed re-verification
+	keepBlocked           atomic.Bool   // between two servers: the kill switch outlives the session
+	tunLUID               uint64        // native Windows adapter LUID of the current tunnel (0 elsewhere)
+	second                *secondServer // two servers in a row: the tunnel inside this one
+	pq                    *pqSession    // post-quantum key renewal of the current session
 	dev                   *awgdevice.Device
 	rxRecovery            *receiveRecovery
 	mobility              *mobilityRunner
@@ -113,10 +115,27 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 		return errors.New("network configurator unavailable")
 	}
 	m.lastErr = ""
+	configText, secondText, err := splitSecondServer(configText)
+	if err != nil {
+		m.lastErr = err.Error()
+		return err
+	}
 	cfg, err := m.validateProfile(configText)
 	if err != nil {
 		m.lastErr = err.Error()
 		return err
+	}
+	var secondPlan *secondServerPlan
+	if secondText != "" {
+		second, err := m.validateProfile(secondText)
+		if err == nil {
+			secondPlan, err = planSecondServer(cfg, second)
+		}
+		if err != nil {
+			m.lastErr = err.Error()
+			return err
+		}
+		cfg = secondPlan.system(cfg)
 	}
 	// A Windows default-route client has no protected full-tunnel owner.
 	// Refuse before creating a native interface, device or listener.
@@ -197,6 +216,19 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 	if err != nil {
 		return errors.Join(err, m.recordCleanupFailure(baseTun.Close()))
 	}
+	// Post-quantum renewal resumes from the newest key both sides agreed.
+	var pqStore *pqStore
+	if cfg.Interface.ChimeraPQ || secondPlan != nil {
+		pqStore = openPQStore(m.log)
+	}
+	var second *secondServer
+	if secondPlan != nil {
+		if second, err = secondPlan.open(baseTun, pqStore, m.log); err != nil {
+			m.lastErr = err.Error()
+			return err
+		}
+		baseTun = second.inside
+	}
 	wrappedTun, err := newCoreTun(baseTun, cfg)
 	if err != nil {
 		m.lastErr = err.Error()
@@ -263,17 +295,17 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 		m.lastErr = redactBackendLog(err.Error())
 		return errors.Join(fmt.Errorf("AmneziaWG configuration: %s", m.lastErr), m.recordCleanupFailure(closeErr))
 	}
-	// Post-quantum renewal resumes from the newest key both sides agreed.
 	pqPlan, err := newPQPlan(cfg)
 	if err != nil {
 		closeErr := closeOwnedDevice(dev, wrappedTun)
 		m.lastErr = "post-quantum settings: " + err.Error()
 		return errors.Join(errors.New(m.lastErr), m.recordCleanupFailure(closeErr))
 	}
-	var pqStore *pqStore
 	var pqRings []pq.Keyring
 	if pqPlan != nil {
-		pqStore = openPQStore(m.log)
+		if second != nil {
+			pqPlan.dial = func(to netip.AddrPort) (net.Conn, error) { return second.inside.dialUDP(to), nil }
+		}
 		if pqRings, err = pqPlan.restore(dev, pqStore); err != nil {
 			closeErr := closeOwnedDevice(dev, wrappedTun)
 			return errors.Join(errors.New("restore post-quantum key"), m.recordCleanupFailure(closeErr))
@@ -324,6 +356,13 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 				cleanup = func() error { return errors.Join(ftCleanup(), netCleanup()) }
 			}
 		}
+		if err == nil && second != nil {
+			if err = second.start(pqStore, m.log); err != nil {
+				second.stopRenewal()
+				err = networkSetupFailure(err, cleanup())
+				m.fullTunnel, m.ipv6, m.vpnDNSConfigured = false, false, false
+			}
+		}
 	}
 	if err != nil {
 		var closeErr error
@@ -350,6 +389,7 @@ func (m *Manager) Connect(configText, interfaceName string) error {
 			return errors.Join(fmt.Errorf("managed carrier startup: %w", err), m.recordCleanupFailure(errors.Join(downErr, rollbackErr, closeErr)))
 		}
 	}
+	m.second = second
 	m.dev, m.core, m.iface, m.cleanup, m.carrier = dev, wrappedTun, actualName, cleanup, carrier
 	m.features = coreruntime.FromProfile(cfg.Interface.InterfaceConfig)
 	m.mobilityConfigured = cfg.Interface.MobilityActive()
@@ -454,6 +494,7 @@ func (m *Manager) Disconnect() error {
 	m.hidePeer = nil
 	m.pq.stop()
 	m.pq = nil
+	m.second.stopRenewal()
 	m.mobility.stop()
 	m.mobility = nil
 	apErr := m.autopilot.stop()
@@ -494,6 +535,7 @@ func (m *Manager) Disconnect() error {
 		errs = append(errs, err)
 	}
 	m.dev, m.core, m.cleanup = nil, nil, nil
+	m.second = nil
 	m.fullTunnel, m.ipv6 = false, false
 	m.vpnDNSConfigured = false
 	m.rxRecovery = nil
@@ -639,6 +681,7 @@ func (m *Manager) Status() Status {
 		return s
 	}
 	s = applyHandshakeStatus(s, raw, m.startedAt, time.Now(), m.expectsHandshake)
+	s = m.second.addTo(s, time.Now())
 	s.ReceiveRecoveryState = "not_available"
 	if m.rxRecovery != nil {
 		state := m.rxRecovery.State()

@@ -24,7 +24,10 @@ import (
 // unchanged to the server's own resolvers and returns the reply. It listens
 // only on tunnel addresses, so together with the gateway's input rule it is
 // reachable only by enrolled VPN clients and never acts as an open resolver.
-// It caches nothing and does not interpret answers.
+// It caches nothing and does not interpret answers. relayFilter may answer a
+// question itself.
+
+var relayFilter func(device netip.Addr, q []byte) []byte
 
 const (
 	dnsMaxMessage     = 65535
@@ -40,6 +43,7 @@ var resolvConfForRelay = "/etc/resolv.conf"
 
 type tunnelDNS struct {
 	upstreams []netip.AddrPort
+	filter    func(netip.Addr, []byte) []byte
 	slots     chan struct{}
 	udp       []*net.UDPConn
 	tcp       []net.Listener
@@ -109,7 +113,7 @@ func startTunnelDNSAt(listen []netip.Addr, upstreams []netip.AddrPort, port uint
 		return nil, errors.New("no upstream resolver")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &tunnelDNS{upstreams: append([]netip.AddrPort(nil), upstreams...), slots: make(chan struct{}, dnsMaxInFlight), ctx: ctx, cancel: cancel}
+	d := &tunnelDNS{upstreams: append([]netip.AddrPort(nil), upstreams...), filter: relayFilter, slots: make(chan struct{}, dnsMaxInFlight), ctx: ctx, cancel: cancel}
 	for _, a := range listen {
 		ap := netip.AddrPortFrom(a, port)
 		u, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(ap))
@@ -178,7 +182,14 @@ func (d *tunnelDNS) serveUDP(conn *net.UDPConn) {
 			}
 			continue
 		}
-		if !validQuery(buf[:n]) || !d.acquire() {
+		if !validQuery(buf[:n]) {
+			continue
+		}
+		if r := d.blocked(client, buf[:n]); r != nil {
+			_, _ = conn.WriteToUDPAddrPort(r, client)
+			continue
+		}
+		if !d.acquire() {
 			continue
 		}
 		q := append([]byte(nil), buf[:n]...)
@@ -191,6 +202,13 @@ func (d *tunnelDNS) serveUDP(conn *net.UDPConn) {
 			}
 		}()
 	}
+}
+
+func (d *tunnelDNS) blocked(client netip.AddrPort, q []byte) []byte {
+	if d.filter == nil {
+		return nil
+	}
+	return d.filter(client.Addr().Unmap(), q)
 }
 
 // exchangeUDP tries each upstream in turn. A truncated UDP reply is passed
@@ -280,7 +298,11 @@ func (d *tunnelDNS) serveTCP(l net.Listener) {
 				if err != nil || !validQuery(q) {
 					return
 				}
-				r := d.exchangeTCP(q)
+				client, _ := netip.ParseAddrPort(c.RemoteAddr().String())
+				r := d.blocked(client, q)
+				if r == nil {
+					r = d.exchangeTCP(q)
+				}
 				if r == nil || d.ctx.Err() != nil {
 					return
 				}

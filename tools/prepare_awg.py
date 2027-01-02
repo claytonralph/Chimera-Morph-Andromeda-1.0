@@ -316,6 +316,13 @@ patch(bind_std, lambda s: replace_once(s,
 # setup; RIO needs the equivalent handling here. Retain all other errors,
 # shutdown checks, authenticated packet processing and receive recovery.
 bind_windows = dest / "conn" / "bind_windows.go"
+# A network on the way can have a smaller packet limit than this computer's. The
+# system then refuses batches of larger packets for good; sent one by one, it
+# divides them.
+patch(bind_std, lambda s: replace_once(s,
+    "\t\tif err != nil && offload && errShouldDisableUDPGSO(err) {\n",
+    "\t\tif errors.Is(err, syscall.EMSGSIZE) {\n\t\t\toffload = false\n\t\t\tgoto retry\n\t\t}\n"
+    "\t\tif err != nil && offload && errShouldDisableUDPGSO(err) {\n"))
 patch(bind_windows, lambda s: replace_once(s,
     "if windows.Errno(results[0].Status) == windows.WSAEMSGSIZE {",
     "if status := windows.Errno(results[0].Status); status == windows.WSAEMSGSIZE || status == windows.WSAECONNRESET {"))

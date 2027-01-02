@@ -14,7 +14,7 @@ work=/opt/chimera-test
 first=198.51.100.10 second=198.51.100.11 web=52.0.0.80
 # IPv6 beside it: the way there leads through $gate6.
 gate6=2a00:1:10::10 first6=2a00:1:20::10 web6=2a00:1:52::80
-# A second server, on a machine of its own behind this one.
+# A second server, on a machine of its own on the internet behind this one.
 backup=198.51.101.10
 setup() { # setup ROOT IPV4 IPV6 EGRESS OPTIONS...
   local root="$1" v4="$2" v6="$3" egress="$4"; shift 4
@@ -57,8 +57,10 @@ open(sys.argv[2].replace('web.py', 'web6.py'), 'w').write(re.search(r"WEB6_SERVI
 PY
   ip netns del backup 2>/dev/null || true
   ip netns add backup
-  ip link add back0 type veth peer name eth0 netns backup
-  ip addr add 198.51.101.1/24 dev back0; ip link set back0 up
+  ip link add back0 netns internet type veth peer name eth0 netns backup
+  ip -n internet addr add 198.51.101.1/24 dev back0; ip -n internet link set back0 up
+  ip netns exec internet sysctl -qw net.ipv4.ip_forward=1
+  ip route replace 198.51.101.0/24 via "$web"
   ip -n backup addr add "$backup/24" dev eth0
   ip -n backup link set lo up; ip -n backup link set eth0 up
   ip -n backup route add default via 198.51.101.1

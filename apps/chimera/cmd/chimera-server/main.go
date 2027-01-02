@@ -347,6 +347,7 @@ func main() {
 		tunnelAddr := cfg.Interface.Addresses[0].Addr()
 		acquireProbe = func() (net.Listener, error) { return listenEndurance(tunnelAddr) }
 	}
+	service := newDeviceService(startAdBlocker(ctx))
 	serviceSocket := os.Getenv("NOTIFY_SOCKET")
 	err = runServerSession(ctx, managed, profile, *iface, 15*time.Second, func() {
 		if gatewayRuntimeRequested {
@@ -395,7 +396,7 @@ func main() {
 		}
 		startupErr = auxiliaries.start(ctx, cancel, sample, serviceSocket, acquireProbe,
 			func(l net.Listener) error {
-				return serveEndurancePeerStats(l, enrolledPeer(cfg), &probeStats)
+				return serveEndurancePeerStats(l, enrolledPeer(cfg), &probeStats, service)
 			}, func() {
 				s := manager.Status()
 				log.Printf("Endurance: state=%s rx=%d tx=%d handshake=%d inbound=%d outbound=%d dropped=%d write_errors=%d uncertain=%d accepted=%d ok=%d failed=%d rejected=%d", s.ConnectionState, s.RxBytes, s.TxBytes, s.LastHandshakeUnix, s.CoreInboundPackets, s.CoreOutboundPackets, s.CoreDroppedPackets, s.CoreInboundWriteErrors, s.CoreInboundUncertainPackets, probeStats.accepted.Load(), probeStats.succeeded.Load(), probeStats.failed.Load(), probeStats.rejected.Load())

@@ -634,3 +634,32 @@ test('a page that opens while connected does not ask for ON',async()=>{
     r=f.run('refresh()');await finish(f,f.next('/api/status'),status('authenticated',true));await r;
     assert.equal(f.get('message').textContent,'');
 });
+
+test('blocking says what it does, and nothing when it is off',async()=>{
+    const f=fixture(),note=f.get('blockingnote');
+    for(const [blocking,want] of [[{state:'off'},''],[{state:'on',names:91234,blocked:1050},'91,234 addresses are blocked. Requests stopped in this connection: 1,050'],[{state:'old_server'},'too old'],[undefined,'']]){
+        f.run(`showBlocking(${JSON.stringify({connected:true,blocking})})`);
+        assert.equal(note.hidden,want==='');assert.ok(note.textContent.includes(want));
+    }
+});
+test('the speed test shows each result as it comes',()=>{
+    const f=fixture();
+    f.run("showSpeed({running:true,step:'upload',ping:12,download:345.6})");
+    assert.equal(f.get('speedresult').textContent,'Response time: 12 ms\nDownload: 346 Mbit/s\nMeasuring the upload…');
+    assert.equal(f.get('speedstart').textContent,'Stop');
+    f.run("showSpeed({running:false,ping:12,download:3.44,error:'stopped'})");
+    assert.equal(f.get('speedresult').textContent,'Response time: 12 ms\nDownload: 3.4 Mbit/s\nNot finished: stopped');
+    assert.equal(f.get('speedstart').textContent,'Test the speed');
+});
+
+test('two servers in a row: says who is seen, and never shows a lost choice as none',async()=>{
+    const f=fixture(),note=f.get('secondnote');
+    f.run("showSecond({active:true,second_server:'connected',second_server_name:'Oslo'})");
+    assert.match(note.textContent,/websites see Oslo/); assert.equal(note.hidden,false);
+    f.run("showSecond({active:true,second_server:'waiting',second_server_name:'Oslo'})"); assert.match(note.textContent,/connecting to Oslo/);
+    f.run("showSecond({active:true})"); assert.equal(note.hidden,true);
+    f.run('showSecond(null)'); assert.equal(note.hidden,true);
+    assert.match(f.run("connectionProblem({active:true,connected:false,connection_state:'second_server_silent',second_server_name:'Oslo'})"),/Oslo does not answer/);
+    f.run("sessionProfiles.set('a',{name:'Home',config:'x'});showChoices({hiding:'off',second_server:'Oslo'})");
+    assert.equal(f.get('secondserver').value,'Oslo');
+});

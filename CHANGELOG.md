@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+Two servers in a row, ad blocking, your devices in the app, and a speed test.
+
+- New: **two servers in a row**. Choose a second server under Settings, and your traffic goes through the selected server to that one, and from there to the internet. The first server knows your address but sees only encrypted traffic to the second. The second sees the websites but only the first server's address. It needs two servers, best from two different companies, and it is slower. If the second server cannot be used, there is no connection: the app never goes on with one server without telling you.
+- New: **Block ads and trackers**, a switch under Settings. Your server then gives no address for the names of known ad and tracking services, for this device only. It uses the public StevenBlack list and fetches it once a day, only if a device wants it. Advertising that comes from the website itself, as on YouTube, stays.
+- New: **see and remove the devices of your server** in the app, under Servers. A removed device can no longer connect. On the server: `chimera-setup.sh list-clients` and `remove-client NAME`.
+- New: **Speed test** of the connection to your server: delay, download and upload.
+- New: **Find the fastest** measures which of your saved servers answers first.
+- **Update your server for the ad blocking and the speed test.** With an older server the app says that it needs the update. For two servers in a row, older servers work, but the second one is faster with this version.
+- Server: packets that are too large for a network on the way no longer get lost for minutes. They are sent in pieces.
+
 ## 1.2.0
 
 Chimera for Android.

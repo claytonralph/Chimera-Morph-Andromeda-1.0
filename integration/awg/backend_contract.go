@@ -269,7 +269,7 @@ func (b *ContractBackend) Health(ctx context.Context, g c.Generation) (c.Health,
 		h.AuthenticatedAt = time.Unix(s.LastHandshakeUnix, 0)
 	}
 	switch s.ConnectionState {
-	case "awaiting_handshake", "listening":
+	case "awaiting_handshake", "listening", "second_server_waiting":
 		h.State = c.StateInitialised
 	case "authenticated":
 		h.State = c.StateAuthenticated
@@ -279,7 +279,7 @@ func (b *ContractBackend) Health(ctx context.Context, g c.Generation) (c.Health,
 		h.State = c.StateReboundUnverified
 	case "receive_recovery_failed", "backend_stopped", "carrier_stopped", "cleanup_failed":
 		h.State = c.StateFailed
-	case "handshake_stale", "no_handshake", "partially_authenticated", "status_unavailable":
+	case "handshake_stale", "no_handshake", "partially_authenticated", "status_unavailable", "second_server_silent":
 		h.State = c.StateDegraded
 	}
 	return h, nil
