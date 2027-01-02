@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A new logo, in the app and as its icon on Windows, Mac and Android. The Windows app had no icon of its own before.
+
 ## 1.3.0
 
 Two servers in a row, ad blocking, your devices in the app, and a speed test.
